@@ -41,8 +41,22 @@ export function clearTokens(scope: AuthScope): void {
   window.localStorage.removeItem(KEYS[scope].refresh);
 }
 
+// Refresh tokens are single-use (rotated on every refresh). When the access token expires, a page
+// fires several requests at once; they must share ONE refresh call, otherwise the later calls send
+// an already-rotated token, get 401, and log the user out mid-flow.
+let refreshInFlight: Promise<string | null> | null = null;
+
 async function tryRefresh(scope: AuthScope): Promise<string | null> {
   if (scope !== "customer") return null;
+  if (!refreshInFlight) {
+    refreshInFlight = doRefresh(scope).finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
+async function doRefresh(scope: AuthScope): Promise<string | null> {
   const { refresh } = getStoredTokens(scope);
   if (!refresh) return null;
   try {
@@ -52,7 +66,8 @@ async function tryRefresh(scope: AuthScope): Promise<string | null> {
       body: JSON.stringify({ refresh_token: refresh }),
     });
     if (!resp.ok) {
-      clearTokens(scope);
+      // Only sign out if no newer token was stored meanwhile (e.g. by another tab).
+      if (getStoredTokens(scope).refresh === refresh) clearTokens(scope);
       return null;
     }
     const data = (await resp.json()) as AuthTokenResponse;
@@ -84,17 +99,26 @@ export async function apiFetch<T>(
     if (access) headers.Authorization = `Bearer ${access}`;
   }
 
-  const doRequest = () =>
-    fetch(`${API_BASE}${path}`, {
-      method: options.method ?? "GET",
-      headers,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    });
+  const doRequest = async () => {
+    try {
+      return await fetch(`${API_BASE}${path}`, {
+        method: options.method ?? "GET",
+        headers,
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      });
+    } catch {
+      // Network failure, server down or a CORS block: the browser gives no response to read.
+      throw new ApiError(0, "Could not reach the PaySplit server. Check your connection and try again.");
+    }
+  };
 
   let resp = await doRequest();
 
   if (resp.status === 401 && !options.skipAuth) {
-    const nextToken = await tryRefresh(scope);
+    const sentToken = headers.Authorization?.replace(/^Bearer /, "") ?? null;
+    const current = getStoredTokens(scope).access;
+    // Another request may already have refreshed while this one was in flight: reuse its token.
+    const nextToken = current && current !== sentToken ? current : await tryRefresh(scope);
     if (nextToken) {
       headers.Authorization = `Bearer ${nextToken}`;
       resp = await doRequest();
@@ -116,9 +140,14 @@ export async function apiFetch<T>(
   }
 
   if (!resp.ok) {
-    const detail =
-      typeof data === "object" && data !== null && "detail" in data
-        ? String((data as { detail: unknown }).detail)
+    const raw = typeof data === "object" && data !== null && "detail" in data ? (data as { detail: unknown }).detail : null;
+    // FastAPI validation errors (422) return a list of {loc, msg}; show the messages, not "[object Object]".
+    const detail = Array.isArray(raw)
+      ? raw
+          .map((item) => (typeof item === "object" && item !== null && "msg" in item ? String((item as { msg: unknown }).msg) : String(item)))
+          .join(" ")
+      : raw !== null
+        ? String(raw)
         : `Request failed (${resp.status})`;
     throw new ApiError(resp.status, detail);
   }
