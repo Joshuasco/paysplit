@@ -113,13 +113,19 @@ class DojahNigeriaVerificationProvider(VerificationProvider):
             json_body={"image": clean_b64},
         )
         entity = data.get("entity") or data
-        liveness = entity.get("liveness") or {}
-        is_live = bool(liveness.get("liveness_check") or entity.get("match") or entity.get("success", True))
+        liveness = entity.get("liveness") if isinstance(entity, dict) else None
+        # FR-04: liveness is approved ONLY on an explicit provider pass; anything else (missing
+        # field, false, malformed body) must not be treated as successful.
+        is_live = isinstance(liveness, dict) and liveness.get("liveness_check") is True
         return KycStartResult(
             provider_name=self.provider_name,
             provider_reference=provider_reference,
-            status=KycStatus.APPROVED if is_live else KycStatus.REJECTED,
-            message="Liveness approved" if is_live else "Liveness check did not pass; please retry.",
+            status=KycStatus.APPROVED if is_live else KycStatus.ACTION_REQUIRED,
+            message=(
+                "Liveness approved"
+                if is_live
+                else "Liveness check did not pass. Ensure good lighting, face the camera and retry."
+            ),
         )
 
     async def get_status(self, *, provider_reference: str) -> KycStatus:

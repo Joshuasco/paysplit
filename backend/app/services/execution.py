@@ -19,6 +19,7 @@ from app.core.enums import (
     TransactionType,
 )
 from app.db.models import (
+    AdminPayInRequest,
     Beneficiary,
     LedgerTransaction,
     SplitExecution,
@@ -36,6 +37,7 @@ from app.services.ledger import (
     LedgerPostingLeg,
     get_account_balance_minor,
     get_or_create_ledger_account,
+    lock_ledger_account,
     post_balanced_transaction,
 )
 from app.services.notifications import dispatch_notification
@@ -81,6 +83,29 @@ async def record_salary_pay_in(
         ).scalar_one_or_none()
         return existing_tx, existing_exec
 
+    # FR-32: a credit that answers an open admin test pay-in request becomes an admin test run.
+    # It is still confirmed only by the provider event that called us (webhook / reconciliation).
+    admin_request = None
+    if trigger_type == SplitExecutionTrigger.AUTOMATIC:
+        admin_request = (
+            await session.execute(
+                select(AdminPayInRequest)
+                .where(
+                    AdminPayInRequest.user_id == user.id,
+                    AdminPayInRequest.status == "awaiting_payment",
+                    AdminPayInRequest.expires_at > datetime.now(UTC),
+                    AdminPayInRequest.currency == currency,
+                )
+                .order_by(AdminPayInRequest.created_at.asc())
+                .limit(1)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if admin_request is not None:
+            trigger_type = SplitExecutionTrigger.ADMIN_TEST
+            initiated_by_admin_id = admin_request.admin_id
+            pay_cycle_key = f"admin-test:{admin_request.id}"
+
     provider_acct = await get_or_create_ledger_account(
         session,
         account_type=LedgerAccountType.PROVIDER_SETTLEMENT,
@@ -105,8 +130,13 @@ async def record_salary_pay_in(
         amount_minor=amount_minor,
         source_label=sender_name,
         destination_label="Salary Collection Account",
-        category_label="Salary",
+        category_label="Salary (Test pay-in)" if admin_request else "Salary",
         provider_reference=provider_reference,
+        metadata_json=(
+            {"admin_test": True, "admin_payin_request_id": admin_request.id, "admin_id": admin_request.admin_id}
+            if admin_request
+            else None
+        ),
         legs=[
             LedgerPostingLeg(provider_acct.id, LedgerEntryDirection.DEBIT, amount_minor),
             LedgerPostingLeg(salary_acct.id, LedgerEntryDirection.CREDIT, amount_minor),
@@ -132,6 +162,13 @@ async def record_salary_pay_in(
         initiated_by_admin_id=initiated_by_admin_id,
         payment_provider=payment_provider,
     )
+    if admin_request is not None:
+        admin_request.status = "confirmed"
+        admin_request.received_amount_minor = amount_minor
+        admin_request.provider_payment_reference = provider_reference
+        admin_request.split_execution_id = execution.id if execution else None
+        admin_request.confirmed_at = datetime.now(UTC)
+        await session.flush()
     return salary_tx, execution
 
 
@@ -149,6 +186,17 @@ async def execute_salary_split(
     """Execute user's active split rules in priority order against available salary funds."""
     if user.kyc_status != KycStatus.APPROVED:
         raise PermissionError("User KYC must be approved before executing salary splits.")
+
+    salary_acct = await get_or_create_ledger_account(
+        session,
+        account_type=LedgerAccountType.USER_SALARY_COLLECTION,
+        currency=user.default_currency,
+        name=f"Salary Account - {user.first_name} {user.last_name}",
+        user_id=user.id,
+    )
+    # Serialise all executions for this user BEFORE duplicate checks and balance reads, so a
+    # concurrent Run Now / webhook / missed-run sweep waits and then sees committed state.
+    await lock_ledger_account(session, salary_acct.id)
 
     # Guard against duplicate split execution for the same payment or pay cycle (FR-18, FR-28).
     existing_by_source = (
@@ -169,13 +217,6 @@ async def execute_salary_split(
         if existing_by_cycle is not None:
             return existing_by_cycle
 
-    salary_acct = await get_or_create_ledger_account(
-        session,
-        account_type=LedgerAccountType.USER_SALARY_COLLECTION,
-        currency=user.default_currency,
-        name=f"Salary Account - {user.first_name} {user.last_name}",
-        user_id=user.id,
-    )
     available_minor = await get_account_balance_minor(session, salary_acct.id)
     if available_minor <= 0:
         raise ValueError("No available salary funds to split.")
@@ -397,6 +438,14 @@ async def execute_salary_split(
                     tx.status = TransactionStatus.SUCCESS
                     item.status = SplitItemStatus.SUCCESS
                     ben_allocated += amt
+                    await dispatch_notification(
+                        session,
+                        user=user,
+                        event_type="disbursement_receipt",
+                        title="Transfer Completed",
+                        body=f"Your transfer of {user.default_currency} {amt / 100:,.2f} to {ben.name} succeeded. Reference: {tx_ref}.",
+                        dedup_key=f"transfer-success:{tx_ref}",
+                    )
                 elif tr_res.status == TransactionStatus.FAILED:
                     await _reverse_failed_clearing_tx(session, user=user, tx=tx, clearing_acct_id=clearing_acct.id, salary_acct_id=salary_acct.id, reason=tr_res.failure_reason)
                     item.status = SplitItemStatus.FAILED
@@ -404,17 +453,47 @@ async def execute_salary_split(
                     item.skip_reason = tr_res.failure_reason
                 else:
                     item.status = SplitItemStatus.PENDING
-            except (HePaidApiError, MonnifyApiError, Exception) as exc:
-                # Uncertain/network timeout stays PENDING for webhook/reconciliation; definite 4xx reverses cleanly
-                if isinstance(exc, HePaidApiError) and 400 <= exc.status_code < 500:
+            except Exception as exc:  # noqa: BLE001 - provider adapters raise varied errors
+                if is_definite_provider_rejection(exc):
+                    # Provider definitively refused the instruction: nothing was sent, reverse cleanly.
                     await _reverse_failed_clearing_tx(session, user=user, tx=tx, clearing_acct_id=clearing_acct.id, salary_acct_id=salary_acct.id, reason=str(exc))
                     item.status = SplitItemStatus.FAILED
                     item.allocated_amount_minor = 0
                     item.skip_reason = str(exc)
                 else:
+                    # Timeout / 5xx / rate-limit: outcome unknown. Funds stay committed in clearing and the
+                    # reconciliation job resolves it before any retry (FR-28: never pay twice).
                     item.status = SplitItemStatus.RETRYING
-                    item.skip_reason = f"Pending reconciliation: {exc}"
+                    item.skip_reason = "Awaiting provider confirmation"
                     tx.status = TransactionStatus.RETRYING
+                    await dispatch_notification(
+                        session,
+                        user=user,
+                        event_type="transfer_retrying",
+                        title="Transfer Awaiting Confirmation",
+                        body=(
+                            f"Your transfer {tx_ref} to {ben.name} is awaiting confirmation from the payment provider. "
+                            "It will not be sent twice; we will update you once it settles."
+                        ),
+                        dedup_key=f"transfer-retrying:{tx_ref}",
+                    )
+
+    skipped = [i for i in items_created if i.status == SplitItemStatus.SKIPPED_INSUFFICIENT_FUNDS]
+    if skipped:
+        cur = user.default_currency
+        details = "; ".join(
+            f"{i.rule_name_snapshot} (requested {cur} {i.requested_amount_minor / 100:,.2f}, "
+            f"available {cur} {i.available_before_minor / 100:,.2f})"
+            for i in skipped
+        )
+        await dispatch_notification(
+            session,
+            user=user,
+            event_type="insufficient_funds",
+            title="Some split rules were skipped",
+            body=f"Split run {exec_ref} skipped {len(skipped)} rule(s) for insufficient funds: {details}.",
+            dedup_key=f"insufficient-funds:{execution.id}",
+        )
 
     execution.total_allocated_wallets_minor = wallet_allocated
     execution.total_transferred_beneficiaries_minor = ben_allocated
@@ -572,3 +651,87 @@ async def reconcile_transfer_event(
         execution.completed_at = datetime.now(UTC)
     await session.flush()
     return item
+
+
+# HTTP statuses that do NOT prove the provider rejected the instruction (timeouts, duplicates, throttling).
+_UNCERTAIN_4XX = frozenset({408, 409, 425, 429})
+MAX_TRANSFER_RESUBMISSIONS = 3
+
+
+def is_definite_provider_rejection(exc: Exception) -> bool:
+    """True only when the payment provider definitively refused the request (non-retryable 4xx)."""
+    code = getattr(exc, "status_code", None)
+    return (
+        isinstance(exc, (HePaidApiError, MonnifyApiError))
+        and isinstance(code, int)
+        and 400 <= code < 500
+        and code not in _UNCERTAIN_4XX
+    )
+
+
+def _is_provider_not_found(exc: Exception) -> bool:
+    return isinstance(exc, (HePaidApiError, MonnifyApiError)) and getattr(exc, "status_code", None) == 404
+
+
+async def reconcile_or_retry_transfer(
+    session: AsyncSession,
+    *,
+    item: SplitExecutionItem,
+    provider: PaymentProvider,
+) -> None:
+    """Resolve an uncertain beneficiary transfer against the provider's record of truth (FR-28).
+
+    1. Ask the provider for the transfer's status first. Never retry blindly.
+    2. A final status (success / failed / reversed) is applied through `reconcile_transfer_event`.
+    3. Only if the provider confirms it has NO record of the reference is it re-submitted, with the
+       SAME reference and idempotency key, so a beneficiary can never be paid twice.
+    4. After `MAX_TRANSFER_RESUBMISSIONS` the transfer is failed and funds return to the salary account.
+    """
+    ref = item.provider_transfer_ref
+    if not ref:
+        return
+    try:
+        result = await provider.get_transfer_status(reference=ref)
+    except Exception as exc:  # noqa: BLE001
+        if not _is_provider_not_found(exc):
+            return  # provider unreachable: leave as-is, the next sweep tries again
+        if item.retry_count >= MAX_TRANSFER_RESUBMISSIONS:
+            await reconcile_transfer_event(
+                session,
+                transfer_reference=ref,
+                new_status=TransactionStatus.FAILED,
+                failure_reason=f"Transfer could not be confirmed after {item.retry_count} re-submissions",
+            )
+            return
+        execution = await session.get(SplitExecution, item.split_execution_id)
+        ben = await session.get(Beneficiary, item.destination_id)
+        if execution is None or ben is None:
+            return
+        item.retry_count += 1
+        try:
+            result = await provider.initiate_transfer(
+                reference=ref,
+                idempotency_key=item.idempotency_key,
+                amount_minor=item.allocated_amount_minor,
+                currency=execution.currency,
+                bank_code=ben.bank_code,
+                account_number=ben.account_number,
+                account_name=ben.account_name,
+                narration=ben.narration or f"PaySplit: {item.rule_name_snapshot}",
+                metadata={"splitExecutionId": execution.id, "ruleId": item.split_rule_id, "retry": item.retry_count},
+            )
+        except Exception as resubmit_exc:  # noqa: BLE001
+            if is_definite_provider_rejection(resubmit_exc):
+                await reconcile_transfer_event(
+                    session, transfer_reference=ref, new_status=TransactionStatus.FAILED, failure_reason=str(resubmit_exc)
+                )
+            await session.flush()
+            return
+    if result.status != TransactionStatus.PENDING:
+        await reconcile_transfer_event(
+            session,
+            transfer_reference=ref,
+            new_status=result.status,
+            failure_reason=result.failure_reason,
+        )
+    await session.flush()

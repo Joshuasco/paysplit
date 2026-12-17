@@ -1,11 +1,13 @@
 """Customer dashboard summary, transaction ledger, CSV/PDF exports, profile, and notifications."""
 
 from datetime import UTC, datetime
+import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.api.deps import require_email_verified
 from app.api.routes.destinations import _build_wallet_out
@@ -19,15 +21,18 @@ from app.core.enums import (
     TransactionType,
     UserRole,
 )
+from app.core.rate_limit import limiter
 from app.core.security import mask_last4
 from app.db.base import get_db
 from app.db.models import (
     Beneficiary,
+    KycVerification,
     LedgerAccount,
     LedgerTransaction,
     Notification,
     NotificationPreference,
     SalaryAccount,
+    SplitExecution,
     SplitRule,
     User,
     Wallet,
@@ -459,6 +464,181 @@ async def download_transaction_receipt(
 async def get_profile(user: User = Depends(require_email_verified)) -> UserOut:
     """Return authenticated customer profile & salary baseline."""
     return _to_user_out(user)
+
+
+@router.get("/profile/export")
+@limiter.limit("5/hour")
+async def export_my_data(
+    request: Request,
+    user: User = Depends(require_email_verified),
+    session: AsyncSession = Depends(get_db),
+) -> Response:
+    """Download a JSON copy of the user's own PaySplit data (Scope §6 "Data & privacy").
+
+    Identity and bank account numbers are masked; secrets (password hash, tokens, OTPs) and raw
+    provider payloads are never included.
+    """
+    def iso(value: datetime | None) -> str | None:
+        return value.isoformat() if value else None
+
+    kyc_rows = (
+        await session.execute(select(KycVerification).where(KycVerification.user_id == user.id))
+    ).scalars().all()
+    salary_account = (
+        await session.execute(select(SalaryAccount).where(SalaryAccount.user_id == user.id))
+    ).scalar_one_or_none()
+    wallets = (await session.execute(select(Wallet).where(Wallet.user_id == user.id))).scalars().all()
+    beneficiaries = (await session.execute(select(Beneficiary).where(Beneficiary.user_id == user.id))).scalars().all()
+    rules = (await session.execute(select(SplitRule).where(SplitRule.user_id == user.id))).scalars().all()
+    executions = (
+        await session.execute(
+            select(SplitExecution).options(selectinload(SplitExecution.items)).where(SplitExecution.user_id == user.id)
+        )
+    ).scalars().all()
+    transactions = (
+        await session.execute(
+            select(LedgerTransaction).where(LedgerTransaction.user_id == user.id).order_by(LedgerTransaction.created_at)
+        )
+    ).scalars().all()
+    prefs = await get_or_create_preferences(session, user.id)
+
+    export = {
+        "exported_at": datetime.now(UTC).isoformat(),
+        "profile": {
+            "first_name": user.first_name,
+            "last_name": user.last_name,
+            "email": user.email,
+            "country": user.country,
+            "phone_number": user.phone_number,
+            "kyc_status": user.kyc_status.value,
+            "employer_name": user.employer_name,
+            "expected_salary_day": user.expected_salary_day,
+            "default_currency": user.default_currency,
+            "created_at": iso(user.created_at),
+        },
+        "identity_verifications": [
+            {
+                "region": k.region.value,
+                "provider": k.provider_name,
+                "id_type": k.id_type,
+                "masked_id_number": k.masked_id_number,
+                "status": k.status.value,
+                "liveness_status": k.liveness_status.value,
+                "submitted_at": iso(k.submitted_at),
+                "verified_at": iso(k.verified_at),
+            }
+            for k in kyc_rows
+        ],
+        "salary_account": None
+        if salary_account is None
+        else {
+            "bank_name": salary_account.bank_name,
+            "account_name": salary_account.account_name,
+            "masked_account_number": mask_last4(salary_account.account_number),
+            "status": salary_account.status.value,
+            "currency": salary_account.currency,
+        },
+        "wallets": [
+            {
+                "name": w.name,
+                "category": w.category.value,
+                "target_amount_minor": w.target_amount_minor,
+                "description": w.description,
+                "currency": w.currency,
+                "deleted": w.is_deleted,
+                "created_at": iso(w.created_at),
+            }
+            for w in wallets
+        ],
+        "beneficiaries": [
+            {
+                "name": b.name,
+                "category": b.category.value,
+                "bank_name": b.bank_name,
+                "masked_account_number": mask_last4(b.account_number),
+                "account_name": b.account_name,
+                "narration": b.narration,
+                "deleted": b.is_deleted,
+                "created_at": iso(b.created_at),
+            }
+            for b in beneficiaries
+        ],
+        "split_rules": [
+            {
+                "name": r.name,
+                "destination_type": r.destination_type.value,
+                "allocation_method": r.allocation_method.value,
+                "allocation_value": r.allocation_value,
+                "priority": r.priority,
+                "status": r.status.value,
+                "created_at": iso(r.created_at),
+            }
+            for r in rules
+        ],
+        "split_executions": [
+            {
+                "reference": e.reference,
+                "trigger_type": e.trigger_type.value,
+                "status": e.status.value,
+                "salary_amount_minor": e.salary_amount_minor,
+                "total_allocated_wallets_minor": e.total_allocated_wallets_minor,
+                "total_transferred_beneficiaries_minor": e.total_transferred_beneficiaries_minor,
+                "remaining_salary_minor": e.remaining_salary_minor,
+                "created_at": iso(e.created_at),
+                "items": [
+                    {
+                        "rule": i.rule_name_snapshot,
+                        "destination": i.destination_label_snapshot,
+                        "priority": i.priority_snapshot,
+                        "requested_amount_minor": i.requested_amount_minor,
+                        "allocated_amount_minor": i.allocated_amount_minor,
+                        "status": i.status.value,
+                        "skip_reason": i.skip_reason,
+                    }
+                    for i in e.items
+                ],
+            }
+            for e in executions
+        ],
+        "transactions": [
+            {
+                "reference": t.reference,
+                "type": t.tx_type.value,
+                "status": t.status.value,
+                "currency": t.currency,
+                "amount_minor": t.amount_minor,
+                "fee_minor": t.fee_minor,
+                "source": t.source_label,
+                "destination": t.destination_label,
+                "category": t.category_label,
+                "created_at": iso(t.created_at),
+            }
+            for t in transactions
+        ],
+        "notification_preferences": {
+            "email_enabled": prefs.email_enabled,
+            "push_enabled": prefs.push_enabled,
+            "sms_enabled": prefs.sms_enabled,
+            "salary_alerts": prefs.salary_alerts,
+            "split_summaries": prefs.split_summaries,
+            "failure_alerts": prefs.failure_alerts,
+        },
+    }
+    await record_audit_log(
+        session,
+        actor_id=user.id,
+        actor_role=UserRole.CUSTOMER.value,
+        action="user.data_export",
+        resource_type="user",
+        resource_id=user.id,
+        ip_address=request.client.host if request.client else None,
+    )
+    await session.commit()
+    return Response(
+        content=json.dumps(export, indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="paysplit-data-{datetime.now(UTC):%Y%m%d}.json"'},
+    )
 
 
 @router.patch("/profile", response_model=UserOut)

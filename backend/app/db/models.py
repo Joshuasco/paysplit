@@ -527,3 +527,33 @@ class AuditLog(Base):
     details_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class AdminPayInRequest(Base):
+    """Admin-initiated test salary pay-in (FR-32).
+
+    The admin records intent here, then pays into the user's reserved account through the payment
+    provider's sandbox simulator. The pay-in is confirmed ONLY by the provider's signed webhook (or
+    the reconciliation sweep), which links the credit and its split execution back to this row.
+    """
+
+    __tablename__ = "admin_payin_requests"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    admin_id: Mapped[str | None] = mapped_column(ForeignKey("admin_users.id", ondelete="SET NULL"), nullable=True, index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    salary_account_id: Mapped[str] = mapped_column(ForeignKey("salary_accounts.id", ondelete="CASCADE"), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), default="NGN", nullable=False)
+    expected_amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    received_amount_minor: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # awaiting_payment -> confirmed | expired | cancelled
+    status: Mapped[str] = mapped_column(String(32), default="awaiting_payment", nullable=False, index=True)
+    provider_payment_reference: Mapped[str | None] = mapped_column(String(128), nullable=True, unique=True)
+    split_execution_id: Mapped[str | None] = mapped_column(ForeignKey("split_executions.id", ondelete="SET NULL"), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("expected_amount_minor > 0", name="ck_admin_payin_positive_amount"),
+    )

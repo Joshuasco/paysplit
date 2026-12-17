@@ -17,6 +17,7 @@ from app.db.models import KycVerification, SalaryAccount, User, WebhookEvent
 from app.integrations.hepaid import HePaidPaymentProvider
 from app.integrations.monnify import MonnifyPaymentProvider
 from app.core.config import get_settings
+from app.core.timeutils import pay_cycle_key
 from app.integrations.kyc_didit import DiditInternationalVerificationProvider, _map_didit_status
 from app.services.execution import reconcile_transfer_event, record_salary_pay_in
 from app.services.notifications import dispatch_notification
@@ -76,7 +77,7 @@ async def handle_hepaid_webhook(
             pay_ref = str(tx_data.get("reference") or event_id)
             amount_minor = int(tx_data.get("amountPaid") or tx_data.get("amount") or 0)
             currency = str(tx_data.get("currency") or user.default_currency)
-            cycle_key = datetime.now(UTC).strftime("%Y-%m")
+            cycle_key = pay_cycle_key()
             if amount_minor > 0:
                 await record_salary_pay_in(
                     db,
@@ -152,14 +153,15 @@ async def handle_monnify_webhook(
         sa = (await db.execute(select(SalaryAccount).where(SalaryAccount.provider_reference == va_ref))).scalar_one_or_none()
         if sa is not None:
             user = (await db.execute(select(User).where(User.id == sa.user_id))).scalar_one()
-            sender = (event_data.get("customer") or {}).get("name") or event_data.get("paymentSourceInformation") or "Employer Payroll"
-            if isinstance(sender, list):
-                sender = "Employer Payroll"
+            # Payer = source account (the employer / simulator), not `customer` (our own user).
+            sources = event_data.get("paymentSourceInformation") or []
+            first_source = sources[0] if isinstance(sources, list) and sources else {}
+            sender = (first_source.get("accountName") if isinstance(first_source, dict) else None) or "Employer Payroll"
             pay_ref = str(event_data.get("paymentReference") or event_data.get("transactionReference") or event_id)
             amount_paid = float(event_data.get("amountPaid") or event_data.get("settlementAmount") or 0)
             amount_minor = int(round(amount_paid * 100))
             currency = str(event_data.get("currency") or event_data.get("currencyCode") or user.default_currency)
-            cycle_key = datetime.now(UTC).strftime("%Y-%m")
+            cycle_key = pay_cycle_key()
             if amount_minor > 0:
                 await record_salary_pay_in(
                     db,

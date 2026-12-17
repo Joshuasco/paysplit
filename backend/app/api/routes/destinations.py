@@ -1,13 +1,15 @@
 """Destination management routes: Bank Lookup, Wallets, Move-to-Salary, and Beneficiaries."""
 
 from datetime import UTC, datetime
+import hashlib
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import require_kyc_approved
+from app.core.rate_limit import NAME_ENQUIRY, limiter
+from app.api.deps import require_email_verified, require_kyc_approved
 from app.core.enums import (
     LedgerAccountType,
     LedgerEntryDirection,
@@ -46,6 +48,7 @@ from app.services.ledger import (
     LedgerPostingLeg,
     get_account_balance_minor,
     get_or_create_ledger_account,
+    lock_ledger_account,
     post_balanced_transaction,
 )
 from app.services.notifications import dispatch_notification
@@ -168,7 +171,7 @@ async def _build_beneficiary_out(session: AsyncSession, ben: Beneficiary) -> Ben
 
 @router.get("/banks")
 async def list_banks(
-    _user: User = Depends(require_kyc_approved),
+    _user: User = Depends(require_email_verified),
     provider: PaymentProvider = Depends(get_active_payment_provider),
 ) -> list[dict]:
     """List supported payout banks via HePaid GET /v1/banks."""
@@ -183,10 +186,12 @@ async def list_banks(
 
 
 @router.get("/banks/resolve")
+@limiter.limit(NAME_ENQUIRY)
 async def resolve_bank_account(
+    request: Request,
     bank_code: str = Query(min_length=2, max_length=32),
     account_number: str = Query(min_length=10, max_length=10, pattern=r"^\d{10}$"),
-    _user: User = Depends(require_kyc_approved),
+    _user: User = Depends(require_email_verified),
     provider: PaymentProvider = Depends(get_active_payment_provider),
 ) -> dict:
     """Resolve recipient account holder name via HePaid GET /v1/banks/resolve."""
@@ -204,7 +209,7 @@ async def resolve_bank_account(
 
 @router.get("/wallets", response_model=list[WalletOut])
 async def list_wallets(
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> list[WalletOut]:
     """List current customer's purpose-based Wallets."""
@@ -222,7 +227,7 @@ async def list_wallets(
 async def create_wallet(
     body: WalletCreate,
     request: Request,
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> WalletOut:
     """Create a new Wallet and provision its double-entry LedgerAccount (FR-09)."""
@@ -264,7 +269,7 @@ async def create_wallet(
 @router.get("/wallets/{wallet_id}", response_model=WalletOut)
 async def get_wallet(
     wallet_id: str,
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> WalletOut:
     """Fetch a single Wallet by ID."""
@@ -283,7 +288,7 @@ async def update_wallet(
     wallet_id: str,
     body: WalletUpdate,
     request: Request,
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> WalletOut:
     """Update Wallet details or goal target (FR-09/FR-10)."""
@@ -326,7 +331,7 @@ async def update_wallet(
 async def delete_wallet(
     wallet_id: str,
     request: Request,
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Soft-delete an empty Wallet and remove any linked SplitRule."""
@@ -374,6 +379,7 @@ async def move_wallet_to_salary(
     wallet_id: str,
     body: MoveToSalaryRequest,
     request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", max_length=128),
     user: User = Depends(require_kyc_approved),
     session: AsyncSession = Depends(get_db),
 ) -> TransactionOut:
@@ -394,6 +400,8 @@ async def move_wallet_to_salary(
         user_id=user.id,
         wallet_id=wallet.id,
     )
+    # Lock the Wallet ledger account so concurrent moves cannot overdraw it (FR-11).
+    await lock_ledger_account(session, wallet_acct.id)
     available_minor = await get_account_balance_minor(session, wallet_acct.id)
     if body.amount_minor > available_minor:
         raise HTTPException(
@@ -409,7 +417,19 @@ async def move_wallet_to_salary(
         user_id=user.id,
     )
 
-    ref = f"PAY-MTS-{uuid.uuid4().hex[:10].upper()}"
+    if idempotency_key:
+        # Deterministic reference: a replayed request hits the unique reference constraint (FR-11).
+        digest = hashlib.sha256(f"{user.id}:{idempotency_key}".encode()).hexdigest()[:16].upper()
+        ref = f"PAY-MTS-{digest}"
+        if (
+            await session.execute(select(LedgerTransaction.id).where(LedgerTransaction.reference == ref))
+        ).scalar_one_or_none() is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This move request was already processed.",
+            )
+    else:
+        ref = f"PAY-MTS-{uuid.uuid4().hex[:10].upper()}"
     tx = await post_balanced_transaction(
         session,
         user_id=user.id,
@@ -470,7 +490,7 @@ async def move_wallet_to_salary(
 
 @router.get("/beneficiaries", response_model=list[BeneficiaryOut])
 async def list_beneficiaries(
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> list[BeneficiaryOut]:
     """List current customer's external Beneficiaries with masked account numbers (FR-13)."""
@@ -488,7 +508,7 @@ async def list_beneficiaries(
 async def create_beneficiary(
     body: BeneficiaryCreate,
     request: Request,
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> BeneficiaryOut:
     """Save a verified external bank recipient as a Beneficiary (FR-12)."""
@@ -539,7 +559,7 @@ async def create_beneficiary(
 @router.get("/beneficiaries/{beneficiary_id}", response_model=BeneficiaryOut)
 async def get_beneficiary(
     beneficiary_id: str,
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> BeneficiaryOut:
     """Fetch a single Beneficiary by ID."""
@@ -562,7 +582,7 @@ async def update_beneficiary(
     beneficiary_id: str,
     body: BeneficiaryUpdate,
     request: Request,
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> BeneficiaryOut:
     """Update saved Beneficiary fields."""
@@ -611,7 +631,7 @@ async def update_beneficiary(
 async def delete_beneficiary(
     beneficiary_id: str,
     request: Request,
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Soft-delete a Beneficiary and delete any linked SplitRule."""

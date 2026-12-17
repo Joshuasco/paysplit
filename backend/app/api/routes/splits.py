@@ -10,9 +10,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import require_kyc_approved
+from app.core.rate_limit import MONEY_ACTION, limiter
+from app.api.deps import require_email_verified, require_kyc_approved
 from app.core.enums import (
     AllocationMethod,
+    KycStatus,
     DestinationType,
     LedgerAccountType,
     SplitExecutionStatus,
@@ -44,7 +46,11 @@ from app.schemas.finance import (
 from app.services.allocation import RuleInput, plan_salary_split
 from app.services.audit import record_audit_log
 from app.services.execution import execute_salary_split
-from app.services.ledger import get_account_balance_minor, get_or_create_ledger_account
+from app.services.ledger import (
+    get_account_balance_minor,
+    get_or_create_ledger_account,
+    lock_ledger_account,
+)
 
 router = APIRouter(prefix="/splits", tags=["splits"])
 
@@ -131,7 +137,7 @@ def _to_execution_out(execution: SplitExecution) -> SplitExecutionOut:
 @router.get("/rules", response_model=list[SplitRuleOut])
 async def list_split_rules(
     status_filter: Literal["all", "active", "paused"] = Query(default="all"),
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> list[SplitRuleOut]:
     """List customer Split Rules filtered by All | Active | Paused."""
@@ -150,7 +156,7 @@ async def list_split_rules(
 async def create_split_rule(
     body: SplitRuleCreate,
     request: Request,
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> SplitRuleOut:
     """Create a Split Rule enforcing max 1 rule per destination (FR-14, FR-15)."""
@@ -213,7 +219,12 @@ async def create_split_rule(
         allocation_method=body.allocation_method,
         allocation_value=body.allocation_value,
         priority=body.priority,
-        status=SplitRuleStatus.ACTIVE if body.activate else SplitRuleStatus.PAUSED,
+        # FR-06/FR-16: only KYC-approved users may activate; otherwise the rule is kept as a draft.
+        status=(
+            SplitRuleStatus.ACTIVE
+            if body.activate and user.kyc_status == KycStatus.APPROVED
+            else SplitRuleStatus.DRAFT
+        ),
     )
     session.add(rule)
     try:
@@ -245,7 +256,7 @@ async def update_split_rule(
     rule_id: str,
     body: SplitRuleUpdate,
     request: Request,
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> SplitRuleOut:
     """Update split rule amount, percentage, priority, or status (Active/Paused, FR-17)."""
@@ -272,6 +283,11 @@ async def update_split_rule(
     if body.priority is not None:
         rule.priority = body.priority
     if body.status is not None:
+        if body.status == SplitRuleStatus.ACTIVE and user.kyc_status != KycStatus.APPROVED:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Complete identity verification (KYC) to activate split rules. Your rule is saved as a draft.",
+            )
         rule.status = body.status
 
     await record_audit_log(
@@ -293,7 +309,7 @@ async def update_split_rule(
 async def delete_split_rule(
     rule_id: str,
     request: Request,
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete a Split Rule (historical execution snapshots remain intact)."""
@@ -314,6 +330,22 @@ async def delete_split_rule(
     )
     await session.delete(rule)
     await session.commit()
+
+
+async def _latest_confirmed_salary_minor(session: AsyncSession, user_id: str) -> int | None:
+    """Amount of the most recent confirmed salary pay-in: the percentage base for Run Now (FR-15)."""
+    return (
+        await session.execute(
+            select(LedgerTransaction.amount_minor)
+            .where(
+                LedgerTransaction.user_id == user_id,
+                LedgerTransaction.tx_type == TransactionType.SALARY_RECEIVED,
+                LedgerTransaction.status == TransactionStatus.SUCCESS,
+            )
+            .order_by(LedgerTransaction.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
 
 
 async def _build_rule_inputs(session: AsyncSession, user_id: str) -> list[RuleInput]:
@@ -388,7 +420,13 @@ async def preview_run_now(
         user_id=user.id,
     )
     available_minor = await get_account_balance_minor(session, salary_acct.id)
-    salary_base = user.monthly_salary_minor or available_minor
+    if available_minor <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No unallocated salary funds are available to split yet.",
+        )
+    # FR-15: percentages use the original confirmed salary payment, never a self-declared figure.
+    salary_base = await _latest_confirmed_salary_minor(session, user.id) or available_minor
     rule_inputs = await _build_rule_inputs(session, user.id)
 
     plan = plan_salary_split(
@@ -423,6 +461,7 @@ async def preview_run_now(
 
 
 @router.post("/run-now", response_model=SplitExecutionOut)
+@limiter.limit(MONEY_ACTION)
 async def run_split_now(
     request: Request,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
@@ -431,12 +470,23 @@ async def run_split_now(
     provider: PaymentProvider = Depends(get_active_payment_provider),
 ) -> SplitExecutionOut:
     """Manually run active Split Rules against available Salary Account balance with duplicate prevention (FR-18)."""
+    # Serialise with webhook-triggered and other manual runs for this user (FR-18/FR-28).
+    salary_ledger = await get_or_create_ledger_account(
+        session,
+        account_type=LedgerAccountType.USER_SALARY_COLLECTION,
+        currency=user.default_currency,
+        name=f"Salary Account - {user.first_name} {user.last_name}",
+        user_id=user.id,
+    )
+    await lock_ledger_account(session, salary_ledger.id)
     pending_exec = (
         await session.execute(
-            select(SplitExecution).where(
+            select(SplitExecution.id)
+            .where(
                 SplitExecution.user_id == user.id,
                 SplitExecution.status == SplitExecutionStatus.PENDING,
             )
+            .limit(1)
         )
     ).scalar_one_or_none()
     if pending_exec is not None:
@@ -519,7 +569,7 @@ async def run_split_now(
             session,
             user=user,
             source_payment_ref=source_ref,
-            original_salary_minor=user.monthly_salary_minor,
+            original_salary_minor=await _latest_confirmed_salary_minor(session, user.id),
             trigger_type=SplitExecutionTrigger.MANUAL,
             pay_cycle_key=f"idem:{idempotency_key}" if idempotency_key else None,
             payment_provider=provider,
@@ -557,7 +607,7 @@ async def run_split_now(
 
 @router.get("/executions", response_model=list[SplitExecutionOut])
 async def list_split_executions(
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> list[SplitExecutionOut]:
     """List past SplitExecution records with per-rule breakdowns (FR-20)."""
@@ -576,7 +626,7 @@ async def list_split_executions(
 @router.get("/executions/{execution_id}", response_model=SplitExecutionOut)
 async def get_split_execution(
     execution_id: str,
-    user: User = Depends(require_kyc_approved),
+    user: User = Depends(require_email_verified),
     session: AsyncSession = Depends(get_db),
 ) -> SplitExecutionOut:
     """Get itemized breakdown of a specific SplitExecution (FR-20)."""

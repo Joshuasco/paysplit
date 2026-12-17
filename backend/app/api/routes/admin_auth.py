@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.rate_limit import CREDENTIAL, OTP_SEND, limiter
 from app.api.deps import get_current_admin
 from app.core.enums import UserRole
 from app.core.security import hash_password, verify_password
@@ -36,6 +37,7 @@ class AdminProfileUpdateRequest(BaseModel):
 
 
 @router.post("/login", response_model=AuthTokenResponse)
+@limiter.limit(CREDENTIAL)
 async def admin_login(payload: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)) -> AuthTokenResponse:
     """Authenticate an authorized administrator."""
     email = payload.email.lower()
@@ -64,7 +66,8 @@ async def admin_login(payload: LoginRequest, request: Request, db: AsyncSession 
 
 
 @router.post("/forgot-password")
-async def admin_forgot_password(payload: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)) -> dict:
+@limiter.limit(OTP_SEND)
+async def admin_forgot_password(request: Request, payload: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)) -> dict:
     """Initiate admin forgot-password OTP flow (FR-29)."""
     email = payload.email.lower()
     admin = (await db.execute(select(AdminUser).where(AdminUser.email == email))).scalar_one_or_none()
@@ -76,6 +79,7 @@ async def admin_forgot_password(payload: ForgotPasswordRequest, db: AsyncSession
 
 
 @router.post("/reset-password")
+@limiter.limit(CREDENTIAL)
 async def admin_reset_password(payload: ResetPasswordRequest, request: Request, db: AsyncSession = Depends(get_db)) -> dict:
     """Complete admin password reset using 6-digit OTP."""
     if payload.new_password != payload.confirm_password:
@@ -136,6 +140,7 @@ async def update_admin_profile(
 
 
 @router.post("/change-password")
+@limiter.limit(CREDENTIAL)
 async def admin_change_password(
     payload: ChangePasswordRequest,
     request: Request,

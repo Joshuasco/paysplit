@@ -19,6 +19,7 @@ from app.core.config import get_settings
 from app.core.enums import TransactionStatus, VirtualAccountStatus
 from app.integrations.base import (
     BankInfo,
+    CollectionRecord,
     PaymentProvider,
     ResolvedBankAccount,
     TransferResult,
@@ -72,7 +73,6 @@ class MonnifyPaymentProvider(PaymentProvider):
         secret_key: str | None = None,
         contract_code: str | None = None,
         wallet_account_number: str | None = None,
-        webhook_secret: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         settings = get_settings()
@@ -83,10 +83,6 @@ class MonnifyPaymentProvider(PaymentProvider):
         self.wallet_account_number = (
             wallet_account_number if wallet_account_number is not None else settings.monnify_wallet_account_number
         )
-        effective_webhook_secret = webhook_secret if webhook_secret is not None else settings.monnify_webhook_secret
-        if not effective_webhook_secret or effective_webhook_secret.startswith("UPDATE_ME"):
-            effective_webhook_secret = self.secret_key
-        self.webhook_secret = effective_webhook_secret
         self.allow_unsigned_sandbox_webhook = settings.monnify_allow_unsigned_sandbox_webhook
         self._app_env = settings.app_env
         self._external_client = client
@@ -221,6 +217,35 @@ class MonnifyPaymentProvider(PaymentProvider):
             failure_reason=data.get("errorMessage") or data.get("reason"),
         )
 
+    async def list_recent_collections(self, *, account_reference: str) -> list[CollectionRecord]:
+        """List recent paid transactions on a reserved account (Monnify record of truth)."""
+        data = await self._request(
+            "GET",
+            "/api/v1/bank-transfer/reserved-accounts/transactions",
+            params={"accountReference": account_reference, "page": 0, "size": 20},
+        )
+        rows = (data or {}).get("content") or [] if isinstance(data, dict) else []
+        records: list[CollectionRecord] = []
+        for row in rows:
+            if str(row.get("paymentStatus") or "").upper() not in {"PAID", "OVERPAID"}:
+                continue
+            # Same identifier precedence as the webhook handler, so both paths dedupe on one key.
+            pay_ref = row.get("paymentReference") or row.get("transactionReference")
+            amount = row.get("amountPaid") if row.get("amountPaid") is not None else row.get("amount")
+            if not pay_ref or amount is None:
+                continue
+            customer = row.get("customerDTO") or row.get("customer") or {}
+            records.append(
+                CollectionRecord(
+                    payment_reference=str(pay_ref),
+                    amount_minor=int(round(float(amount) * 100)),
+                    currency=str(row.get("currencyCode") or row.get("currency") or "NGN"),
+                    sender_name=str(customer.get("name") or "Employer Payroll"),
+                    paid_on=row.get("completedOn") or row.get("paidOn"),
+                )
+            )
+        return records
+
     async def get_transfer_status(self, *, reference: str) -> TransferResult:
         data = await self._request(
             "GET",
@@ -246,4 +271,5 @@ class MonnifyPaymentProvider(PaymentProvider):
             and self._app_env not in {"production", "staging"}
         ):
             return True
-        return verify_monnify_webhook_signature(raw_body, signature_header, self.webhook_secret)
+        # Monnify signs webhooks with the merchant client secret key; there is no separate webhook secret.
+        return verify_monnify_webhook_signature(raw_body, signature_header, self.secret_key)

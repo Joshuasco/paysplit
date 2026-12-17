@@ -57,6 +57,18 @@ async def get_or_create_ledger_account(
     return account
 
 
+async def lock_ledger_account(session: AsyncSession, ledger_account_id: str) -> None:
+    """Take a row-level write lock (`SELECT ... FOR UPDATE`) on a ledger account.
+
+    Serialises concurrent debits of the same account (split execution, Run Now, webhook,
+    move-to-salary) until the surrounding transaction commits, so the same funds can never
+    be allocated twice (FR-18, FR-28). No-op on SQLite, which serialises writers itself.
+    """
+    await session.execute(
+        select(LedgerAccount.id).where(LedgerAccount.id == ledger_account_id).with_for_update()
+    )
+
+
 async def get_account_balance_minor(session: AsyncSession, ledger_account_id: str) -> int:
     """Derive an account balance strictly from immutable double-entry ledger entries."""
     stmt = select(func.coalesce(func.sum(LedgerEntry.signed_amount_minor), 0)).where(

@@ -173,13 +173,40 @@ async def test_full_paysplit_lifecycle_and_rbac_constraints(
                 assert token_bundle["user"]["email_verified"] is True
                 assert token_bundle["user"]["has_password"] is False
 
-                # Unverified KYC user MUST be blocked from creating Wallets or Split Rules (403)
-                blocked_wallet = await client.post(
+                # FR-06: an email-verified (pre-KYC) user MAY configure Wallets and draft rules...
+                pre_kyc_wallet = await client.post(
                     "/api/v1/destinations/wallets",
                     headers=cust_headers,
-                    json={"name": "Savings", "category": "Savings"},
+                    json={"name": "Pre-KYC Savings", "category": "Savings"},
                 )
-                assert blocked_wallet.status_code == 403
+                assert pre_kyc_wallet.status_code == 201
+                pre_kyc_rule = await client.post(
+                    "/api/v1/splits/rules",
+                    headers=cust_headers,
+                    json={
+                        "name": "Pre-KYC Rule",
+                        "destination_type": "wallet",
+                        "destination_id": pre_kyc_wallet.json()["id"],
+                        "allocation_method": "percentage",
+                        "allocation_value": 1000,
+                        "priority": 9,
+                        "activate": True,
+                    },
+                )
+                assert pre_kyc_rule.status_code == 201
+                # ...but activation is withheld until KYC approval: saved as a draft (FR-16)
+                assert pre_kyc_rule.json()["status"] == "draft"
+                blocked_activate = await client.patch(
+                    f"/api/v1/splits/rules/{pre_kyc_rule.json()['id']}",
+                    headers=cust_headers,
+                    json={"status": "active"},
+                )
+                assert blocked_activate.status_code == 403
+                # ...and financial execution stays blocked on the backend
+                blocked_preview = await client.get("/api/v1/splits/run-now/preview", headers=cust_headers)
+                assert blocked_preview.status_code == 403
+                blocked_run = await client.post("/api/v1/splits/run-now", headers=cust_headers)
+                assert blocked_run.status_code == 403
 
                 # Customer token MUST be rejected by Admin endpoints (401)
                 blocked_admin = await client.get("/api/v1/admin/overview", headers=cust_headers)
@@ -264,9 +291,9 @@ async def test_full_paysplit_lifecycle_and_rbac_constraints(
                 assert ng_resp.json()["masked_id_number"] == "*******2222"
 
                 live_resp = await client.post(
-                    "/api/v1/kyc/liveness?identity_number_for_va=22222222222",
+                    "/api/v1/kyc/liveness",
                     headers=cust_headers,
-                    json={"image_base64": sample_b64},
+                    json={"image_base64": sample_b64, "identity_number_for_va": "22222222222"},
                 )
                 assert live_resp.status_code == 200
                 live_data = live_resp.json()
@@ -278,7 +305,8 @@ async def test_full_paysplit_lifecycle_and_rbac_constraints(
                 sal_src = await client.patch(
                     "/api/v1/profile/salary-source",
                     headers=cust_headers,
-                    json={"employer_name": "Acme Ltd", "monthly_salary_minor": 50000000, "expected_salary_day": 25},
+                    # Declared salary (60M) deliberately differs from the confirmed pay-in (50M) to prove FR-15.
+                    json={"employer_name": "Acme Ltd", "monthly_salary_minor": 60000000, "expected_salary_day": 25},
                 )
                 assert sal_src.status_code == 200
                 assert sal_src.json()["expected_salary_day"] == 25
@@ -372,15 +400,54 @@ async def test_full_paysplit_lifecycle_and_rbac_constraints(
                     headers=adm_headers,
                     json={"amount_minor": 50000000, "currency": "NGN", "sender_name": "Acme Payroll"},
                 )
-                assert adm_pay.status_code == 200
-                pay_data = adm_pay.json()
-                assert pay_data["salary_transaction"]["amount_minor"] == 50000000
-                assert pay_data["split_execution"]["total_allocated_wallets_minor"] == 15000000
+                assert adm_pay.status_code == 201
+                payin = adm_pay.json()
+                # FR-32: nothing is credited until the provider confirms the pay-in
+                assert payin["status"] == "awaiting_payment"
+                assert payin["salary_account"]["account_number"] == "9012345678"
+                assert payin["split_execution"] is None
+                assert (await client.get("/api/v1/dashboard", headers=cust_headers)).json()["salary_account_balance_minor"] == 0
+
+                # Admin pays via the provider's sandbox bank simulator -> provider sends the signed webhook
+                credit_payload = json.dumps(
+                    {
+                        "id": "evt-credit-001",
+                        "type": "virtual_account.credited",
+                        "data": {
+                            "virtualAccount": {"reference": f"paysplit-va-{verified_user_id}"},
+                            "transaction": {
+                                "reference": "SIM-PAY-001",
+                                "amountPaid": 50000000,
+                                "currency": "NGN",
+                                "sender": {"accountName": "Acme Payroll"},
+                            },
+                        },
+                    }
+                ).encode()
+                credit_wh = await client.post(
+                    "/api/v1/webhooks/hepaid",
+                    content=credit_payload,
+                    headers={
+                        "HePaid-Signature": _sign_hepaid_webhook(credit_payload, "test_hepaid_wh_secret"),
+                        "Content-Type": "application/json",
+                    },
+                )
+                assert credit_wh.status_code == 200
+
+                confirmed = (await client.get(f"/api/v1/admin/pay-ins/{payin['id']}", headers=adm_headers)).json()
+                assert confirmed["status"] == "confirmed"
+                assert confirmed["received_amount_minor"] == 50000000
+                assert confirmed["provider_payment_reference"] == "SIM-PAY-001"
+                split = confirmed["split_execution"]
+                assert split["trigger_type"] == "admin_test"
+                assert split["total_allocated_wallets_minor"] == 15000000
                 # 20% of 50,000,000 = 10,000,000 reserved in clearing while transfer is Pending -> remaining = 25,000,000
-                assert pay_data["split_execution"]["status"] == "pending"
-                assert pay_data["split_execution"]["total_transferred_beneficiaries_minor"] == 0
-                assert pay_data["split_execution"]["remaining_salary_minor"] == 25000000
+                assert split["status"] == "pending"
+                assert split["total_transferred_beneficiaries_minor"] == 0
+                assert split["remaining_salary_minor"] == 25000000
                 assert transfer_calls["count"] == 1
+                runs = (await client.get("/api/v1/admin/test-runs", headers=adm_headers)).json()
+                assert runs[0]["id"] == payin["id"] and runs[0]["status"] == "confirmed"
 
                 # Duplicate Run Now on same already-split salary MUST be prevented (409)
                 dup_run = await client.post("/api/v1/splits/run-now", headers=cust_headers)
@@ -430,12 +497,20 @@ async def test_full_paysplit_lifecycle_and_rbac_constraints(
                 assert dash_after_fail["salary_account_balance_minor"] == 35000000
 
                 # 8. Move Wallet funds back to Salary (FR-11) & Manual Run Now once
+                mts_headers = {**cust_headers, "Idempotency-Key": "mts-test-1"}
                 mts_resp = await client.post(
                     f"/api/v1/destinations/wallets/{wallet_id}/move-to-salary",
-                    headers=cust_headers,
+                    headers=mts_headers,
                     json={"amount_minor": 5000000},
                 )
                 assert mts_resp.status_code == 200
+                # FR-11: a replayed move request must not move the same funds twice
+                mts_replay = await client.post(
+                    f"/api/v1/destinations/wallets/{wallet_id}/move-to-salary",
+                    headers=mts_headers,
+                    json={"amount_minor": 5000000},
+                )
+                assert mts_replay.status_code == 409
                 dash_after_mts = (await client.get("/api/v1/dashboard", headers=cust_headers)).json()
                 assert dash_after_mts["total_in_wallets_minor"] == 10000000
                 assert dash_after_mts["salary_account_balance_minor"] == 40000000
@@ -444,6 +519,9 @@ async def test_full_paysplit_lifecycle_and_rbac_constraints(
                 preview = await client.get("/api/v1/splits/run-now/preview", headers=cust_headers)
                 assert preview.status_code == 200
                 assert preview.json()["available_salary_minor"] == 40000000
+                # FR-15: 20% is computed on the confirmed 50M salary payment, not the declared 60M
+                pct_item = next(i for i in preview.json()["items"] if i["allocation_method"] == "percentage" and i["priority"] == 2)
+                assert pct_item["requested_amount_minor"] == 10000000
 
                 manual_run = await client.post(
                     "/api/v1/splits/run-now",
@@ -498,6 +576,17 @@ async def test_full_paysplit_lifecycle_and_rbac_constraints(
                 assert csv_resp.status_code == 200
                 assert "text/csv" in csv_resp.headers["content-type"]
                 assert "Reference,Type,Status" in csv_resp.text
+
+                # Scope §6 data export: own data only, identifiers masked, no secrets
+                export_resp = await client.get("/api/v1/profile/export", headers=cust_headers)
+                assert export_resp.status_code == 200
+                assert "attachment" in export_resp.headers["content-disposition"]
+                exported = export_resp.json()
+                assert exported["profile"]["email"] == "paul@example.com"
+                assert exported["beneficiaries"][0]["masked_account_number"] == "******6857"
+                assert "0123456857" not in export_resp.text
+                assert "password" not in export_resp.text.lower()
+                assert exported["identity_verifications"][0]["masked_id_number"] == "*******2222"
 
                 stmt_pdf = await client.get("/api/v1/transactions/statement.pdf", headers=cust_headers)
                 assert stmt_pdf.status_code == 200

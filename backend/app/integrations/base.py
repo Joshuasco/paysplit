@@ -51,6 +51,17 @@ class ResolvedBankAccount:
 
 
 @dataclass(frozen=True)
+class CollectionRecord:
+    """Normalized confirmed pay-in into a dedicated collection account."""
+
+    payment_reference: str
+    amount_minor: int
+    currency: str
+    sender_name: str
+    paid_on: str | None = None
+
+
+@dataclass(frozen=True)
 class TransferResult:
     """Normalized external transfer response."""
 
@@ -138,6 +149,14 @@ class PaymentProvider(ABC):
         metadata: dict | None = None,
     ) -> TransferResult:
         """Initiate an idempotent external bank transfer."""
+
+    async def list_recent_collections(self, *, account_reference: str) -> list["CollectionRecord"]:
+        """Return recent confirmed pay-ins into a dedicated account (provider record of truth).
+
+        Used by the reconciliation sweep to detect salary credits whose webhook never arrived.
+        Providers without a listing API return an empty list and rely on webhooks alone.
+        """
+        return []
 
     @abstractmethod
     async def get_transfer_status(self, *, reference: str) -> TransferResult:

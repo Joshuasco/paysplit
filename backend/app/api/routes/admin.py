@@ -1,13 +1,14 @@
 """Admin portal routes: overview, user management, KYC audit details, and test salary pay-in (FR-29..FR-33)."""
 
+from datetime import UTC, datetime, timedelta
 from typing import Literal
-import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.rate_limit import ADMIN_MONEY_ACTION, limiter
 from app.api.deps import get_current_admin
 from app.api.routes.destinations import _build_beneficiary_out, _build_wallet_out
 from app.api.routes.splits import _to_execution_out, _to_rule_out
@@ -19,9 +20,11 @@ from app.core.enums import (
     UserRole,
     VirtualAccountStatus,
 )
+from app.core.config import get_settings
 from app.core.security import mask_last4, mask_phone
 from app.db.base import get_db
 from app.db.models import (
+    AdminPayInRequest,
     AdminUser,
     Beneficiary,
     KycVerification,
@@ -32,8 +35,6 @@ from app.db.models import (
     User,
     Wallet,
 )
-from app.integrations.base import PaymentProvider
-from app.integrations.provider_factory import get_payment_provider
 from app.schemas.auth import AdminOut
 from app.schemas.finance import (
     AdminOverviewOut,
@@ -43,14 +44,10 @@ from app.schemas.finance import (
     TransactionOut,
 )
 from app.services.audit import record_audit_log
-from app.services.execution import record_salary_pay_in
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 
-def get_active_payment_provider() -> PaymentProvider:
-    """Dependency providing the active PaymentProvider adapter (overridable in tests)."""
-    return get_payment_provider()
 
 
 def _to_tx_out(tx: LedgerTransaction) -> TransactionOut:
@@ -325,16 +322,73 @@ async def admin_list_transactions(
     return [_to_tx_out(tx) for tx in rows]
 
 
-@router.post("/users/{user_id}/pay-salary")
+def _payin_out(req: AdminPayInRequest, sa: SalaryAccount | None, execution: SplitExecution | None) -> dict:
+    settings = get_settings()
+    return {
+        "id": req.id,
+        "user_id": req.user_id,
+        "admin_id": req.admin_id,
+        "status": req.status,
+        "currency": req.currency,
+        "expected_amount_minor": req.expected_amount_minor,
+        "received_amount_minor": req.received_amount_minor,
+        "provider_payment_reference": req.provider_payment_reference,
+        "created_at": req.created_at.isoformat(),
+        "expires_at": req.expires_at.isoformat(),
+        "confirmed_at": req.confirmed_at.isoformat() if req.confirmed_at else None,
+        "salary_account": None
+        if sa is None
+        else {
+            "account_number": sa.account_number,
+            "account_name": sa.account_name,
+            "bank_name": sa.bank_name,
+            "bank_code": sa.bank_code,
+        },
+        "simulator_url": settings.monnify_simulator_url if settings.payment_provider == "monnify" else None,
+        "split_execution": _to_execution_out(execution).model_dump() if execution else None,
+    }
+
+
+async def _load_payin(session: AsyncSession, payin_id: str) -> tuple[AdminPayInRequest, SalaryAccount | None, SplitExecution | None]:
+    req = await session.get(AdminPayInRequest, payin_id)
+    if req is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pay-in request not found.")
+    if req.status == "awaiting_payment" and _as_aware(req.expires_at) <= datetime.now(UTC):
+        req.status = "expired"
+        await session.commit()
+    sa = await session.get(SalaryAccount, req.salary_account_id)
+    execution = None
+    if req.split_execution_id:
+        execution = (
+            await session.execute(
+                select(SplitExecution)
+                .options(selectinload(SplitExecution.items))
+                .where(SplitExecution.id == req.split_execution_id)
+            )
+        ).scalar_one_or_none()
+    return req, sa, execution
+
+
+def _as_aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+@router.post("/users/{user_id}/pay-salary", status_code=status.HTTP_201_CREATED)
+@limiter.limit(ADMIN_MONEY_ACTION)
 async def admin_pay_salary(
     user_id: str,
     body: AdminPaySalaryRequest,
     request: Request,
     admin: AdminUser = Depends(get_current_admin),
     session: AsyncSession = Depends(get_db),
-    provider: PaymentProvider = Depends(get_active_payment_provider),
 ) -> dict:
-    """Credit test salary to a strictly KYC-verified user and trigger automated split execution (FR-32)."""
+    """Open a test salary pay-in for a verified user with an active salary account (FR-32).
+
+    Nothing is credited here. The admin sends the money into the user's reserved account with the
+    payment provider's sandbox bank simulator. The provider's signed webhook (or the reconciliation
+    sweep) confirms the credit, which then runs the user's split rules with the same engine as a
+    real salary and links the result back to this request.
+    """
     user = (
         await session.execute(select(User).options(selectinload(User.salary_account)).where(User.id == user_id))
     ).scalar_one_or_none()
@@ -354,70 +408,101 @@ async def admin_pay_salary(
             detail="User does not have an active provisioned virtual salary account.",
         )
 
-    provider_ref = f"ADM-SAL-{uuid.uuid4().hex[:10].upper()}"
-    salary_tx, execution = await record_salary_pay_in(
-        session,
-        user=user,
-        amount_minor=body.amount_minor,
+    # One open test pay-in per user, so an incoming credit is never ambiguous.
+    open_requests = (
+        await session.execute(
+            select(AdminPayInRequest).where(
+                AdminPayInRequest.user_id == user.id, AdminPayInRequest.status == "awaiting_payment"
+            )
+        )
+    ).scalars().all()
+    for old in open_requests:
+        old.status = "cancelled"
+
+    req = AdminPayInRequest(
+        admin_id=admin.id,
+        user_id=user.id,
+        salary_account_id=sa.id,
         currency=body.currency,
-        provider_reference=provider_ref,
-        sender_name=body.sender_name.strip(),
-        trigger_type=SplitExecutionTrigger.ADMIN_TEST,
-        initiated_by_admin_id=admin.id,
-        payment_provider=provider,
+        expected_amount_minor=body.amount_minor,
+        status="awaiting_payment",
+        expires_at=datetime.now(UTC) + timedelta(hours=get_settings().admin_payin_request_ttl_hours),
     )
+    session.add(req)
+    await session.flush()
 
     await record_audit_log(
         session,
         actor_id=admin.id,
         actor_role=UserRole.ADMIN.value,
-        action="admin.pay_salary",
+        action="admin.pay_salary_requested",
         resource_type="user",
         resource_id=user.id,
         details={
-            "provider_reference": provider_ref,
+            "payin_request_id": req.id,
             "amount_minor": body.amount_minor,
             "currency": body.currency,
-            "execution_id": execution.id if execution else None,
+            "superseded": [o.id for o in open_requests],
         },
         ip_address=request.client.host if request.client else None,
     )
     await session.commit()
-    await session.refresh(salary_tx)
+    return _payin_out(req, sa, None)
 
-    loaded_exec = None
-    if execution is not None:
-        loaded_exec = (
-            await session.execute(
-                select(SplitExecution)
-                .options(selectinload(SplitExecution.items))
-                .where(SplitExecution.id == execution.id)
-            )
-        ).scalar_one()
 
-    return {
-        "salary_transaction": _to_tx_out(salary_tx).model_dump(),
-        "split_execution": _to_execution_out(loaded_exec).model_dump() if loaded_exec else None,
-    }
+@router.get("/pay-ins/{payin_id}")
+async def admin_get_payin(
+    payin_id: str,
+    _admin: AdminUser = Depends(get_current_admin),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    """Poll a test pay-in: awaiting payment, confirmed (with split breakdown), expired or cancelled."""
+    req, sa, execution = await _load_payin(session, payin_id)
+    return _payin_out(req, sa, execution)
+
+
+@router.post("/pay-ins/{payin_id}/cancel")
+async def admin_cancel_payin(
+    payin_id: str,
+    request: Request,
+    admin: AdminUser = Depends(get_current_admin),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    """Cancel a test pay-in that has not been paid yet."""
+    req, sa, execution = await _load_payin(session, payin_id)
+    if req.status != "awaiting_payment":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Pay-in is already {req.status}.")
+    req.status = "cancelled"
+    await record_audit_log(
+        session,
+        actor_id=admin.id,
+        actor_role=UserRole.ADMIN.value,
+        action="admin.pay_salary_cancelled",
+        resource_type="admin_payin_request",
+        resource_id=req.id,
+        ip_address=request.client.host if request.client else None,
+    )
+    await session.commit()
+    return _payin_out(req, sa, execution)
 
 
 @router.get("/test-runs")
 async def admin_list_test_runs(
     limit: int = Query(default=50, ge=1, le=200),
+    user_id: str | None = None,
     _admin: AdminUser = Depends(get_current_admin),
     session: AsyncSession = Depends(get_db),
 ) -> list[dict]:
-    """List admin-initiated salary test split runs."""
-    executions = (
-        await session.execute(
-            select(SplitExecution)
-            .options(selectinload(SplitExecution.items))
-            .where(SplitExecution.trigger_type == SplitExecutionTrigger.ADMIN_TEST)
-            .order_by(SplitExecution.created_at.desc())
-            .limit(limit)
-        )
-    ).scalars().all()
-    return [_to_execution_out(ex).model_dump() for ex in executions]
+    """History of admin-initiated test pay-ins and their resulting split runs (FR-32)."""
+    stmt = select(AdminPayInRequest).order_by(AdminPayInRequest.created_at.desc()).limit(limit)
+    if user_id:
+        stmt = stmt.where(AdminPayInRequest.user_id == user_id)
+    rows = (await session.execute(stmt)).scalars().all()
+    out = []
+    for req in rows:
+        _, sa, execution = await _load_payin(session, req.id)
+        out.append(_payin_out(req, sa, execution))
+    return out
 
 
 @router.patch("/settings/profile", response_model=AdminOut)

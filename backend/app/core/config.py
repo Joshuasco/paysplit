@@ -52,8 +52,10 @@ class Settings(BaseSettings):
     monnify_secret_key: str = ""
     monnify_contract_code: str = ""
     monnify_wallet_account_number: str = ""
-    monnify_webhook_secret: str = ""
     monnify_allow_unsigned_sandbox_webhook: bool = False
+    # Monnify sandbox bank simulator used to pay test money into reserved accounts (FR-32).
+    monnify_simulator_url: str = "https://websim.sdk.monnify.com/#/bankingapp"
+    admin_payin_request_ttl_hours: int = 24
 
     # HePaid (legacy/sandbox fallback)
     hepaid_base_url: str = "https://hepaid-be-dev-14573850302.europe-west1.run.app/v1"
@@ -87,6 +89,9 @@ class Settings(BaseSettings):
     smtp_from_email: str = "noreply@paysplit.name.ng"
     smtp_from_name: str = "PaySplit"
 
+    # Scheduling (Scope §6: timezone-aware pay cycles). Cycle keys and job times use this zone.
+    scheduler_timezone: str = "Africa/Lagos"
+
     # Observability
     sentry_dsn: str = ""
     log_level: str = "INFO"
@@ -94,8 +99,19 @@ class Settings(BaseSettings):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def cors_origin_list(self) -> list[str]:
-        """Parse comma-separated CORS origins."""
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        """Parse comma-separated CORS origins.
+
+        In development, `localhost` and `127.0.0.1` are the same machine but different browser
+        origins; allow both spellings so opening the app either way does not block every API call.
+        """
+        origins = [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        if self.app_env == "development":
+            for origin in list(origins):
+                for a, b in (("//localhost", "//127.0.0.1"), ("//127.0.0.1", "//localhost")):
+                    twin = origin.replace(a, b)
+                    if twin != origin and twin not in origins:
+                        origins.append(twin)
+        return origins
 
     def unconfigured_keys(self) -> list[str]:
         """Return names of required keys still using placeholder values."""

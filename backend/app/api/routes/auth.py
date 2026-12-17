@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.rate_limit import CREDENTIAL, OTP_SEND, TOKEN_REFRESH, limiter
 from app.api.deps import get_current_user
 from app.core.enums import UserRole
 from app.core.security import hash_password, verify_password
@@ -29,7 +30,7 @@ from app.schemas.auth import (
 from app.services.audit import record_audit_log
 from app.services.auth_tokens import issue_otp, issue_token_pair, sha256_hex, verify_latest_otp
 from app.services.email import send_otp_email
-from app.services.notifications import dispatch_notification
+from app.services.notifications import dispatch_notification, notify_if_new_login
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -54,6 +55,7 @@ def _to_user_out(user: User) -> UserOut:
 
 
 @router.post("/signup", status_code=status.HTTP_201_CREATED)
+@limiter.limit(OTP_SEND)
 async def signup(payload: SignUpRequest, request: Request, db: AsyncSession = Depends(get_db)) -> dict:
     """Register a customer (Figma Create an account: First Name, Last Name, Email) and send 6-digit OTP."""
     email = payload.email.lower()
@@ -97,6 +99,7 @@ async def signup(payload: SignUpRequest, request: Request, db: AsyncSession = De
 
 
 @router.post("/verify-email", response_model=AuthTokenResponse)
+@limiter.limit(CREDENTIAL)
 async def verify_email(payload: VerifyEmailRequest, request: Request, db: AsyncSession = Depends(get_db)) -> AuthTokenResponse:
     """Verify 6-digit email OTP and issue session tokens."""
     email = payload.email.lower()
@@ -134,7 +137,8 @@ async def verify_email(payload: VerifyEmailRequest, request: Request, db: AsyncS
 
 
 @router.post("/resend-otp")
-async def resend_otp(payload: ResendOtpRequest, db: AsyncSession = Depends(get_db)) -> dict:
+@limiter.limit(OTP_SEND)
+async def resend_otp(request: Request, payload: ResendOtpRequest, db: AsyncSession = Depends(get_db)) -> dict:
     """Resend email verification OTP."""
     email = payload.email.lower()
     user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
@@ -146,6 +150,7 @@ async def resend_otp(payload: ResendOtpRequest, db: AsyncSession = Depends(get_d
 
 
 @router.post("/login", response_model=AuthTokenResponse)
+@limiter.limit(CREDENTIAL)
 async def login(payload: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)) -> AuthTokenResponse:
     """Authenticate customer via email and password."""
     email = payload.email.lower()
@@ -158,6 +163,7 @@ async def login(payload: LoginRequest, request: Request, db: AsyncSession = Depe
     access_token, refresh_token = await issue_token_pair(
         db, subject_id=user.id, role=UserRole.CUSTOMER, remember_me=payload.remember_me
     )
+    await notify_if_new_login(db, user=user, ip_address=request.client.host if request.client else None)
     await record_audit_log(
         db,
         actor_id=user.id,
@@ -172,7 +178,8 @@ async def login(payload: LoginRequest, request: Request, db: AsyncSession = Depe
 
 
 @router.post("/otp-login/request")
-async def request_otp_login(payload: ResendOtpRequest, db: AsyncSession = Depends(get_db)) -> dict:
+@limiter.limit(OTP_SEND)
+async def request_otp_login(request: Request, payload: ResendOtpRequest, db: AsyncSession = Depends(get_db)) -> dict:
     """Request a 6-digit OTP to sign in (for OTP-onboarded users without a password yet)."""
     email = payload.email.lower()
     user = (await db.execute(select(User).where(User.email == email, User.email_verified.is_(True)))).scalar_one_or_none()
@@ -184,6 +191,7 @@ async def request_otp_login(payload: ResendOtpRequest, db: AsyncSession = Depend
 
 
 @router.post("/otp-login/verify", response_model=AuthTokenResponse)
+@limiter.limit(CREDENTIAL)
 async def verify_otp_login(payload: OtpLoginVerifyRequest, request: Request, db: AsyncSession = Depends(get_db)) -> AuthTokenResponse:
     """Verify 6-digit sign-in OTP and issue tokens."""
     email = payload.email.lower()
@@ -198,6 +206,7 @@ async def verify_otp_login(payload: OtpLoginVerifyRequest, request: Request, db:
     access_token, refresh_token = await issue_token_pair(
         db, subject_id=user.id, role=UserRole.CUSTOMER, remember_me=payload.remember_me
     )
+    await notify_if_new_login(db, user=user, ip_address=request.client.host if request.client else None)
     await record_audit_log(
         db,
         actor_id=user.id,
@@ -212,7 +221,8 @@ async def verify_otp_login(payload: OtpLoginVerifyRequest, request: Request, db:
 
 
 @router.post("/forgot-password")
-async def forgot_password(payload: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)) -> dict:
+@limiter.limit(OTP_SEND)
+async def forgot_password(request: Request, payload: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)) -> dict:
     """Initiate customer password reset OTP."""
     email = payload.email.lower()
     user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
@@ -224,6 +234,7 @@ async def forgot_password(payload: ForgotPasswordRequest, db: AsyncSession = Dep
 
 
 @router.post("/reset-password")
+@limiter.limit(CREDENTIAL)
 async def reset_password(payload: ResetPasswordRequest, request: Request, db: AsyncSession = Depends(get_db)) -> dict:
     """Complete password reset using 6-digit OTP."""
     if payload.new_password != payload.confirm_password:
@@ -254,7 +265,8 @@ async def reset_password(payload: ResetPasswordRequest, request: Request, db: As
 
 
 @router.post("/refresh", response_model=AuthTokenResponse)
-async def refresh_tokens(payload: RefreshTokenRequest, db: AsyncSession = Depends(get_db)) -> AuthTokenResponse:
+@limiter.limit(TOKEN_REFRESH)
+async def refresh_tokens(request: Request, payload: RefreshTokenRequest, db: AsyncSession = Depends(get_db)) -> AuthTokenResponse:
     """Rotate customer refresh token."""
     token_hash = sha256_hex(payload.refresh_token)
     row = (
@@ -301,6 +313,7 @@ async def get_me(user: User = Depends(get_current_user)) -> UserOut:
 
 
 @router.post("/set-password")
+@limiter.limit(CREDENTIAL)
 async def set_initial_password(
     payload: SetInitialPasswordRequest,
     request: Request,
@@ -327,6 +340,7 @@ async def set_initial_password(
 
 
 @router.post("/change-password")
+@limiter.limit(CREDENTIAL)
 async def change_password(
     payload: ChangePasswordRequest,
     request: Request,

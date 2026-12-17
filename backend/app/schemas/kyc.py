@@ -37,6 +37,9 @@ class LivenessRequest(BaseModel):
     """Common biometric liveness selfie submission (FR-04)."""
 
     image_base64: str = Field(min_length=16)
+    # Raw BVN/NIN passed through once for virtual-account reservation. Sent in the body, never the
+    # URL, so it cannot leak into access logs. Never persisted.
+    identity_number_for_va: str | None = Field(default=None, pattern=r"^\d{11}$")
 
 
 class SalaryAccountSummary(BaseModel):

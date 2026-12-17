@@ -7,6 +7,7 @@ import phonenumbers
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.rate_limit import KYC_SUBMIT, limiter
 from app.api.deps import require_email_verified
 from app.core.enums import KycRegion, KycStatus, UserRole
 from app.core.security import mask_last4
@@ -174,6 +175,7 @@ async def submit_profile_basics(
 
 
 @router.post("/nigeria/verify", response_model=KycStatusOut)
+@limiter.limit(KYC_SUBMIT)
 async def submit_nigeria_kyc(
     payload: NigeriaKycRequest,
     request: Request,
@@ -229,6 +231,7 @@ async def submit_nigeria_kyc(
 
 
 @router.post("/international/submit", response_model=KycStatusOut)
+@limiter.limit(KYC_SUBMIT)
 async def submit_international_kyc(
     payload: InternationalKycRequest,
     request: Request,
@@ -294,10 +297,10 @@ async def submit_international_kyc(
 
 
 @router.post("/liveness", response_model=KycStatusOut)
+@limiter.limit(KYC_SUBMIT)
 async def submit_liveness_check(
     payload: LivenessRequest,
     request: Request,
-    identity_number_for_va: str | None = None,
     user: User = Depends(require_email_verified),
     db: AsyncSession = Depends(get_db),
 ) -> KycStatusOut:
@@ -342,7 +345,7 @@ async def submit_liveness_check(
             db,
             user=user,
             identity_type=kyc.id_type if kyc.region == KycRegion.NIGERIA else None,
-            identity_number=identity_number_for_va,
+            identity_number=payload.identity_number_for_va,
         )
         await dispatch_notification(
             db,
