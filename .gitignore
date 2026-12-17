@@ -1,0 +1,32 @@
+# Environments & secrets
+.env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env.local
+
+# Python
+.venv/
+backend/.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node / Next.js
+node_modules/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/dist/
+
+# Local SQLite test artifacts
+*.db
+*.sqlite3
+
+# Logs & OS
+*.log
+.DS_Store
+WhatsApp*
