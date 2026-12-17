@@ -51,6 +51,7 @@ export default function KycPage() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
   const [selfieBase64, setSelfieBase64] = useState<string>("");
 
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +76,17 @@ export default function KycPage() {
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
+
+  // The <video> only mounts once cameraActive is true, so attach the stream after that render.
+  useEffect(() => {
+    const video = videoRef.current;
+    const stream = streamRef.current;
+    if (!cameraActive || !video || !stream) return;
+    video.srcObject = stream;
+    video.play().catch(() => {
+      setError("Could not start the camera preview. You can upload a clear selfie image below instead.");
+    });
+  }, [cameraActive]);
 
   const handleStep1 = async (e: FormEvent) => {
     e.preventDefault();
@@ -133,10 +145,7 @@ export default function KycPage() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
+      setCameraReady(false);
       setCameraActive(true);
     } catch {
       setError("Camera access unavailable. You can upload a clear selfie image below instead.");
@@ -144,7 +153,7 @@ export default function KycPage() {
   };
 
   const captureFromCamera = async () => {
-    if (!videoRef.current) return;
+    if (!videoRef.current || !cameraReady) return;
     const canvas = document.createElement("canvas");
     canvas.width = videoRef.current.videoWidth || 480;
     canvas.height = videoRef.current.videoHeight || 360;
@@ -153,7 +162,9 @@ export default function KycPage() {
     const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
     setSelfieBase64(dataUrl);
     streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
     setCameraActive(false);
+    setCameraReady(false);
     await submitLiveness(dataUrl);
   };
 
@@ -178,12 +189,13 @@ export default function KycPage() {
     setError(null);
     setBusy(true);
     try {
-      const query = rawIdentityForVa
-        ? `?identity_number_for_va=${encodeURIComponent(rawIdentityForVa)}`
-        : "";
-      const res = await apiFetch<KycStatusOut>(`/kyc/liveness${query}`, {
+      // BVN/NIN goes in the body (never the URL) so it cannot leak into access logs.
+      const res = await apiFetch<KycStatusOut>("/kyc/liveness", {
         method: "POST",
-        body: { image_base64: payloadImg },
+        body: {
+          image_base64: payloadImg,
+          ...(rawIdentityForVa ? { identity_number_for_va: rawIdentityForVa } : {}),
+        },
       });
       await queryClient.setQueryData(["kyc-status"], res);
       await refreshUser();
@@ -542,7 +554,10 @@ export default function KycPage() {
                           ref={videoRef}
                           muted
                           playsInline
-                          className="h-full w-full object-cover"
+                          autoPlay
+                          onLoadedData={() => setCameraReady(true)}
+                          aria-label="Live camera preview"
+                          className="h-full w-full -scale-x-100 object-cover"
                         />
                       ) : selfieBase64 ? (
                         // eslint-disable-next-line @next/next/no-img-element
@@ -567,11 +582,11 @@ export default function KycPage() {
                       ) : (
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={busy || !cameraReady}
                           onClick={captureFromCamera}
                           className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#33A7F5] px-5 text-sm font-semibold text-white hover:bg-[#2986C4]"
                         >
-                          Take shot
+                          {cameraReady ? "Take shot" : "Starting camera..."}
                         </button>
                       )}
 

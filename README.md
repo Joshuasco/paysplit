@@ -23,7 +23,7 @@ PaySplit automatically partitions incoming salaries into internal goal **Wallets
 ### Backend (`backend/.env`)
 Copy `backend/.env.example` to `backend/.env` and verify/populate:
 - `DATABASE_URL` — Neon PostgreSQL connection string (converted automatically to `postgresql+asyncpg://`)
-- `MONNIFY_API_KEY`, `MONNIFY_SECRET_KEY`, `MONNIFY_CONTRACT_CODE`, `MONNIFY_WALLET_ACCOUNT_NUMBER`, `MONNIFY_WEBHOOK_SECRET`
+- `MONNIFY_API_KEY`, `MONNIFY_SECRET_KEY`, `MONNIFY_CONTRACT_CODE`, `MONNIFY_WALLET_ACCOUNT_NUMBER`
 - `RESEND_API_KEY`, `EMAIL_FROM=noreply@paysplit.name.ng`
 - `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, `S3_STORAGE_BUCKET` (Neon Object Storage S3 credentials via `neon deploy` / Neon Console)
 - `DOJAH_APP_ID`, `DOJAH_PRIVATE_KEY` (Nigeria KYC sandbox)

@@ -1,58 +1,49 @@
+import Image from "next/image";
 import Link from "next/link";
 
+/** Official PaySplit mark (`paysplit ui_ux/paysplit logo.png`). */
+const LOGO_SRC = "/brand/paysplit-logo.png";
+
+/** Brand lock-up (mark + "Paysplit" wordmark) used in every header. */
 export function BrandLogo({
   href = "/",
   dark = false,
   size = "md",
 }: {
   href?: string;
+  /** White wordmark for dark backgrounds (landing page). */
   dark?: boolean;
   size?: "sm" | "md";
 }) {
-  const textColor = dark ? "text-white" : "text-[#0F324A]";
+  const mark = size === "sm" ? 22 : 26;
   return (
-    <Link href={href} className="inline-flex items-center gap-2.5 focus-visible:rounded-md">
-      <svg
-        width={size === "sm" ? 26 : 30}
-        height={size === "sm" ? 26 : 30}
-        viewBox="0 0 32 32"
-        fill="none"
-        aria-hidden="true"
+    <Link
+      href={href}
+      aria-label="Paysplit home"
+      className="inline-flex items-center gap-2 focus-visible:rounded-md"
+    >
+      <Image src={LOGO_SRC} alt="" width={mark} height={mark} priority />
+      <span
+        className={`${size === "sm" ? "text-[15px]" : "text-[16px]"} font-medium tracking-[-0.01em] ${
+          dark ? "text-white" : "text-[#101828]"
+        }`}
       >
-        <circle
-          cx="16"
-          cy="16"
-          r="13.5"
-          stroke={dark ? "#FFFFFF" : "#0F324A"}
-          strokeWidth="2.5"
-        />
-        <path
-          d="M11 21L21 11"
-          stroke={dark ? "#33A7F5" : "#33A7F5"}
-          strokeWidth="3"
-          strokeLinecap="round"
-        />
-        <circle cx="11.5" cy="11.5" r="2.2" fill="#33A7F5" />
-        <circle cx="20.5" cy="20.5" r="2.2" fill={dark ? "#FFFFFF" : "#0F324A"} />
-      </svg>
-      <span className={`text-[20px] font-bold tracking-[-0.02em] ${textColor}`}>
         Paysplit
       </span>
     </Link>
   );
 }
 
+/** Stand-alone mark shown at the top of auth modals (rendered black, as in the Figma modals). */
 export function BrandMarkIcon({ size = 40 }: { size?: number }) {
   return (
-    <div
-      className="inline-flex items-center justify-center rounded-full bg-[#0F324A] text-white shadow-sm"
-      style={{ width: size, height: size }}
+    <Image
+      src={LOGO_SRC}
+      alt=""
       aria-hidden="true"
-    >
-      <svg width={size * 0.56} height={size * 0.56} viewBox="0 0 32 32" fill="none">
-        <circle cx="16" cy="16" r="13" stroke="#FFFFFF" strokeWidth="2.5" />
-        <path d="M11 21L21 11" stroke="#33A7F5" strokeWidth="3.2" strokeLinecap="round" />
-      </svg>
-    </div>
+      width={size}
+      height={size}
+      className="mx-auto brightness-0"
+    />
   );
 }

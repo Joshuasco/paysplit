@@ -40,14 +40,19 @@
   }
 }
 
-dialog:modal {
+/* Zero-specificity defaults: component classes (bg-white, p-6, max-w-[…]) must win. */
+:where(dialog:modal) {
   overscroll-behavior: contain;
   margin: auto;
   border: none;
   padding: 0;
   background: transparent;
-  max-width: calc(100vw - 2rem);
   max-height: calc(100dvh - 2rem);
+}
+
+/* Never wider than the viewport on small screens, whatever max-w class is applied. */
+dialog:modal {
+  width: min(100%, calc(100vw - 2rem));
 }
 
 dialog::backdrop {

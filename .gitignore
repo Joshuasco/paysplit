@@ -1,6 +1,4 @@
 # Environments & secrets
-.env
-.env.local
 .env.*.local
 backend/.env
 frontend/.env.local
@@ -30,3 +28,15 @@ frontend/dist/
 *.log
 .DS_Store
 WhatsApp*
+
+# Local working docs and design references (kept on this machine, not in the repo).
+# Anchored with a leading "/" so they only match at the project root
+# (an unanchored "paysplit*" would also hide frontend/public/brand/paysplit-logo.png).
+/paysplit ui_ux/
+/links for*
+/EXECUTION_PLAN.md
+/PROGRESS.md
+
+# TypeScript incremental build cache
+*.tsbuildinfo
+config.bat

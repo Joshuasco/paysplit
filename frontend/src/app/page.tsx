@@ -1,9 +1,10 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { ArrowRight, CheckCircle2, Eye, EyeOff, ShieldCheck, SlidersHorizontal, Wallet } from "lucide-react";
+import { ArrowRight, CheckCircle2, Eye, EyeOff } from "lucide-react";
 import { BrandLogo, BrandMarkIcon } from "@/components/ui/Logo";
 import { Modal } from "@/components/ui/Modal";
 import { useAuth } from "@/context/auth-context";
@@ -251,22 +252,32 @@ export default function LandingPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#06141E] text-white">
-      {/* Top Navigation */}
-      <header className="mx-auto flex h-[76px] max-w-[1280px] items-center justify-between px-4 md:px-8">
+    <div className="relative min-h-screen overflow-hidden bg-black text-white">
+      {/* Figma landing backdrop: black with a navy glow rising from the bottom-left */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(70% 60% at 0% 100%, #0F324A 0%, rgba(15,50,74,0.35) 45%, rgba(0,0,0,0) 75%), linear-gradient(180deg, #000000 0%, #070707 60%, #0B0B0B 100%)",
+        }}
+      />
+
+      {/* Top navigation (Figma: logo · About PaySplit / Blog / Contact · Login → · Get Started →) */}
+      <header className="relative z-20 mx-auto flex h-[72px] max-w-[1440px] items-center justify-between px-5 sm:px-8 lg:h-[102px] lg:pl-[54px] lg:pr-[52px]">
         <BrandLogo href="/" dark />
 
-        <nav aria-label="Landing Navigation" className="hidden items-center gap-8 text-sm text-[#D0D5DD] md:flex">
-          <a href="#features" className="hover:text-white">About PaySplit</a>
-          <a href="#how-it-works" className="hover:text-white">How It Works</a>
-          <Link href="/admin/login" className="hover:text-white">Admin Portal</Link>
+        <nav aria-label="Main" className="hidden items-center gap-[30px] text-[15px] text-white/90 md:flex lg:absolute lg:left-1/2 lg:-translate-x-1/2 lg:gap-[46px]">
+          <a href="#about" className="hover:text-white">About PaySplit</a>
+          <a href="#blog" className="hover:text-white">Blog</a>
+          <a href="#contact" className="hover:text-white">Contact</a>
         </nav>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 sm:gap-4 lg:gap-[32px]">
           {user ? (
             <Link
               href="/dashboard"
-              className="inline-flex h-10 items-center gap-2 rounded-full bg-[#33A7F5] px-5 text-sm font-semibold text-white hover:bg-[#2986C4]"
+              className="inline-flex h-11 items-center gap-2 rounded-[10px] bg-[#33A7F5] px-5 text-[15px] font-medium text-white hover:bg-[#2986C4] lg:h-[58px] lg:px-8"
             >
               Go to Dashboard <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
@@ -275,120 +286,67 @@ export default function LandingPage() {
               <button
                 type="button"
                 onClick={() => openModal("signin")}
-                className="inline-flex h-10 items-center gap-1.5 rounded-full border border-white/20 px-4 text-sm font-medium text-white hover:bg-white/10"
+                className="inline-flex items-center gap-2 text-[15px] text-white/90 hover:text-white"
               >
-                Login <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                Login <ArrowRight className="hidden h-4 w-4 sm:block" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={() => openModal("signup")}
-                className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#33A7F5] px-5 text-sm font-semibold text-white hover:bg-[#2986C4]"
+                className="inline-flex h-11 items-center gap-2 rounded-[10px] bg-[#33A7F5] px-4 text-[15px] font-medium text-white hover:bg-[#2986C4] sm:px-5 lg:h-[58px] lg:px-[13px]"
               >
-                Get Started <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                Get Started <ArrowRight className="hidden h-4 w-4 sm:block" aria-hidden="true" />
               </button>
             </>
           )}
         </div>
       </header>
 
-      {/* Hero Section (Figma Landing Page) */}
-      <main id="main-content" className="mx-auto max-w-[1280px] px-4 pb-20 pt-10 md:px-8 md:pt-16">
-        <div className="grid items-center gap-12 lg:grid-cols-12">
-          <div className="space-y-6 lg:col-span-5">
-            <span className="inline-flex items-center gap-2 rounded-full border border-[#33A7F5]/30 bg-[#0F324A] px-3.5 py-1 text-xs font-medium text-[#70C4F8]">
-              Automated Payroll Partitioning
-            </span>
-            <h1 className="text-4xl font-bold leading-[1.12] tracking-[-0.03em] text-white sm:text-5xl">
-              Manage Your Finances Easier Than Ever
-            </h1>
-            <p className="text-base leading-relaxed text-[#D0D5DD] sm:text-lg">
-              We automate salary partitions that ignite financial clarity. Route
-              every paycheck automatically across your goal Wallets and verified
-              Beneficiaries in priority order.
-            </p>
-            <div className="flex flex-wrap items-center gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => (user ? router.push("/dashboard") : openModal("signup"))}
-                className="inline-flex h-12 items-center gap-2 rounded-full bg-[#33A7F5] px-6 text-sm font-semibold text-white shadow-lg shadow-[#33A7F5]/25 hover:bg-[#2986C4]"
-              >
-                {user ? "Open Dashboard" : "Get Started"}
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-              {!user && (
-                <button
-                  type="button"
-                  onClick={() => openModal("signin")}
-                  className="inline-flex h-12 items-center gap-2 rounded-full border border-white/20 px-6 text-sm font-semibold text-white hover:bg-white/10"
-                >
-                  Sign In
-                </button>
-              )}
-            </div>
-          </div>
+      {/* Laptop artwork (Figma "MacBook #13"): the render on its ledge, darkened as in the frame.
+          Desktop: placed in a 1440x904 reference frame with the Figma offsets, so it scales with width. */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 mx-auto hidden aspect-[1440/904] max-w-[1440px] lg:block">
+        <Image
+          src="/landing/hero-laptop.webp"
+          alt="PaySplit dashboard shown on a laptop: balances, split allocation, wallets and the next split run"
+          width={2400}
+          height={1391}
+          priority
+          sizes="103vw"
+          className="absolute left-[13.667%] top-[24.4%] h-auto w-[102.65%] max-w-none select-none mix-blend-lighten"
+        />
+      </div>
 
-          {/* Right Product Showcase Card (Figma Dark Laptop Frame Motif) */}
-          <div className="lg:col-span-7">
-            <div className="rounded-[24px] border border-white/10 bg-gradient-to-br from-[#0F324A] via-[#0B2334] to-[#06141E] p-6 shadow-2xl">
-              <div className="flex items-center justify-between border-b border-white/10 pb-4">
-                <div>
-                  <p className="text-xs text-[#98A2B3]">Good Afternoon, Paul!</p>
-                  <p className="mt-1 text-2xl font-bold tabular-nums text-white">₦850,000</p>
-                </div>
-                <span className="rounded-full bg-[#33A7F5]/20 px-3 py-1 text-xs font-semibold text-[#70C4F8]">
-                  Active Auto-Split · 72%
-                </span>
-              </div>
+      {/* Hero (Figma "Landing Page") */}
+      <main
+        id="main-content"
+        className="relative mx-auto flex min-h-[calc(100dvh-72px)] max-w-[1440px] flex-col lg:min-h-[calc(100dvh-102px)]"
+      >
+        <div className="relative z-10 px-5 pt-10 sm:px-8 sm:pt-16 lg:pl-[57px] lg:pt-[clamp(120px,11.7vw,168px)]">
+          <h1 className="font-hero text-[38px] font-normal leading-[0.97] tracking-[-0.01em] text-white min-[380px]:text-[44px] sm:text-[56px] lg:text-[min(4.93vw,71px)] lg:leading-[0.845]">
+            <span className="lg:block">We automate </span>
+            <span className="lg:block">salary partitions </span>
+            <span className="lg:block">that ignite </span>
+            <span className="lg:block">financial clarity.</span>
+          </h1>
 
-              <div className="mt-5 grid gap-3 sm:grid-cols-3">
-                {[
-                  { label: "Dec Trip Fund", cat: "Vacation", amt: "₦220,000", pct: "36%", color: "#34C759" },
-                  { label: "Emergency Buffer", cat: "Emergency", amt: "₦220,000", pct: "76%", color: "#FF9538" },
-                  { label: "Landlord Rent", cat: "Beneficiary", amt: "₦172,500", pct: "Auto", color: "#33A7F5" },
-                ].map((c) => (
-                  <div key={c.label} className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium text-[#98A2B3]">{c.cat}</span>
-                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: c.color }} />
-                    </div>
-                    <p className="mt-2 text-sm font-semibold text-white">{c.label}</p>
-                    <p className="mt-1 text-lg font-bold tabular-nums text-white">{c.amt}</p>
-                    <p className="mt-1 text-[11px] text-[#70C4F8]">{c.pct}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
+          <div className="mt-8 flex flex-wrap gap-2 lg:mt-[29px]" aria-label="Mobile apps">
+            <StoreBadge store="apple" />
+            <StoreBadge store="google" />
           </div>
         </div>
 
-        {/* Feature Cards */}
-        <section id="features" className="mt-20 grid gap-6 md:grid-cols-3">
-          {[
-            {
-              Icon: ShieldCheck,
-              title: "Dedicated Salary Collection Account",
-              body: "Complete regional KYC (Nigeria BVN/NIN or International ID) to unlock your automated salary virtual account.",
-            },
-            {
-              Icon: SlidersHorizontal,
-              title: "Priority-Ordered Split Engine",
-              body: "Define fixed or percentage allocations ordered from priority 1 to 10 with deterministic ledger safeguards.",
-            },
-            {
-              Icon: Wallet,
-              title: "Goal Wallets & Verified Payouts",
-              body: "Track savings goals with target progress, move funds back when needed, or automate bank beneficiary transfers.",
-            },
-          ].map(({ Icon, title, body }) => (
-            <div key={title} className="rounded-2xl border border-white/10 bg-[#0B2334]/70 p-6">
-              <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#33A7F5]/15 text-[#33A7F5]">
-                <Icon className="h-5 w-5" aria-hidden="true" />
-              </div>
-              <h2 className="mt-4 text-lg font-semibold text-white">{title}</h2>
-              <p className="mt-2 text-sm leading-relaxed text-[#98A2B3]">{body}</p>
-            </div>
-          ))}
-        </section>
+        {/* Mobile and tablet: the same artwork below the copy, cropped to the laptop */}
+        <div className="relative -mb-4 mt-6 overflow-hidden lg:hidden">
+          <Image
+            src="/landing/hero-laptop.webp"
+            alt="PaySplit dashboard shown on a laptop: balances, split allocation, wallets and the next split run"
+            width={2400}
+            height={1391}
+            priority
+            sizes="150vw"
+            className="ml-[-11%] h-auto w-[150%] max-w-none sm:ml-[-8%] sm:w-[135%] select-none mix-blend-lighten"
+          />
+        </div>
       </main>
 
       {/* Sign In Modal ("Welcome back!" - WhatsApp #35) */}
@@ -893,5 +851,34 @@ export default function LandingPage() {
         </form>
       </Modal>
     </div>
+  );
+}
+
+
+/** "Download on the App Store / Google play" badges from the Figma landing page. */
+function StoreBadge({ store }: { store: "apple" | "google" }) {
+  const label = store === "apple" ? "App Store" : "Google play";
+  return (
+    <span
+      role="img"
+      aria-label={`Download on the ${label}`}
+      className="inline-flex h-[52px] items-center gap-3 rounded-[12px] bg-[#121212] pl-4 pr-5 lg:min-w-[172px] lg:pl-[22px] lg:pr-[26px] font-display text-white"
+    >
+      {store === "apple" ? (
+        <svg width="22" height="26" viewBox="0 0 384 512" fill="currentColor" aria-hidden="true">
+          <path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z" />
+        </svg>
+      ) : (
+        <svg width="22" height="24" viewBox="0 0 24 26" fill="none" aria-hidden="true">
+          <path d="M2 1.5v23l11.5-11.5L2 1.5z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <path d="M2 1.5l15 8.5-3.5 3L2 1.5zM2 24.5l15-8.5-3.5-3L2 24.5z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <path d="M17 10l4.5 2.5a.6.6 0 010 1L17 16" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+        </svg>
+      )}
+      <span className="flex flex-col leading-none">
+        <span className="text-[11px] text-white/80">Download on the</span>
+        <span className="mt-1 text-[17px] font-medium">{label}</span>
+      </span>
+    </span>
   );
 }

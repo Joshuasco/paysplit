@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, Search } from "lucide-react";
 import { AdminShell } from "@/components/layout/AdminShell";
@@ -9,7 +9,7 @@ import { Modal } from "@/components/ui/Modal";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { apiFetch, ApiError } from "@/lib/api";
 import { formatMoney, formatOrdinalDay, formatShortDate } from "@/lib/format";
-import type { AdminOverviewOut, AdminUserSummaryOut } from "@/lib/types";
+import type { AdminOverviewOut, AdminPayInOut, AdminUserSummaryOut } from "@/lib/types";
 
 export default function AdminUsersPage() {
   const queryClient = useQueryClient();
@@ -24,6 +24,49 @@ export default function AdminUsersPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  // Open test pay-in: the admin sends the money with the provider's bank simulator, and the
+  // signed webhook confirms it. Poll until it leaves "awaiting_payment".
+  const [payInId, setPayInId] = useState<string | null>(null);
+
+  const { data: payIn } = useQuery({
+    queryKey: ["admin-payin", payInId],
+    enabled: Boolean(payInId),
+    queryFn: () => apiFetch<AdminPayInOut>(`/admin/pay-ins/${payInId}`, { scope: "admin" }),
+    refetchInterval: (query) =>
+      query.state.data && query.state.data.status !== "awaiting_payment" ? false : 4000,
+  });
+
+  useEffect(() => {
+    if (payIn?.status === "confirmed") {
+      void queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-overview"] });
+    }
+  }, [payIn?.status, queryClient]);
+
+  const closePayModal = () => {
+    if (payIn?.status === "confirmed" && payUser) {
+      setSuccessMsg(
+        `Test pay-in of ${formatMoney(payIn.received_amount_minor ?? payIn.expected_amount_minor, payIn.currency)} received for ${payUser.first_name} ${payUser.last_name}; salary split ran.`,
+      );
+    }
+    setPayUser(null);
+    setPayInId(null);
+    setError(null);
+  };
+
+  const handleCancelPayIn = async () => {
+    if (!payInId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch(`/admin/pay-ins/${payInId}/cancel`, { method: "POST", scope: "admin" });
+      await queryClient.invalidateQueries({ queryKey: ["admin-payin", payInId] });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.detail : "Could not cancel the pay-in.");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const { data: overview } = useQuery({
     queryKey: ["admin-overview"],
@@ -48,7 +91,7 @@ export default function AdminUsersPage() {
     setBusy(true);
     try {
       const minor = Math.round(Number(amountMajor.replace(/,/g, "")) * 100);
-      await apiFetch(`/admin/users/${payUser.id}/pay-salary`, {
+      const created = await apiFetch<AdminPayInOut>(`/admin/users/${payUser.id}/pay-salary`, {
         method: "POST",
         scope: "admin",
         body: {
@@ -57,16 +100,11 @@ export default function AdminUsersPage() {
           sender_name: senderName.trim(),
         },
       });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["admin-users"] }),
-        queryClient.invalidateQueries({ queryKey: ["admin-overview"] }),
-      ]);
-      setSuccessMsg(
-        `Credited ${currency} ${Number(amountMajor).toLocaleString()} to ${payUser.first_name} ${payUser.last_name} and triggered salary split.`,
-      );
-      setPayUser(null);
+      queryClient.setQueryData(["admin-payin", created.id], created);
+      setPayInId(created.id);
+      setSuccessMsg(null);
     } catch (err) {
-      setError(err instanceof ApiError ? err.detail : "Salary pay-in failed.");
+      setError(err instanceof ApiError ? err.detail : "Could not open the test pay-in.");
     } finally {
       setBusy(false);
     }
@@ -224,11 +262,13 @@ export default function AdminUsersPage() {
       {/* Admin Pay Salary Modal (FR-32) */}
       <Modal
         open={Boolean(payUser)}
-        onClose={() => setPayUser(null)}
+        onClose={closePayModal}
         title="Initiate Test Salary Pay-In"
         subtitle={
           payUser
-            ? `Credit ${payUser.first_name} ${payUser.last_name} (${payUser.salary_account_number_masked}) and trigger automated split execution.`
+            ? payIn
+              ? `Test pay-in for ${payUser.first_name} ${payUser.last_name}.`
+              : `Send a test salary to ${payUser.first_name} ${payUser.last_name} (${payUser.salary_account_number_masked}). The split runs when the provider confirms the credit.`
             : undefined
         }
         maxWidthClass="max-w-[440px]"
@@ -238,6 +278,9 @@ export default function AdminUsersPage() {
             {error}
           </div>
         )}
+        {payIn ? (
+          <PayInStatusPanel payIn={payIn} busy={busy} onCancel={handleCancelPayIn} onClose={closePayModal} />
+        ) : (
         <form onSubmit={handlePaySalary} className="space-y-4">
           <div className="grid grid-cols-3 gap-3">
             <div className="col-span-2">
@@ -288,10 +331,128 @@ export default function AdminUsersPage() {
             disabled={busy}
             className="h-11 w-full rounded-xl bg-[#33A7F5] text-sm font-semibold text-white hover:bg-[#2986C4] disabled:opacity-60"
           >
-            {busy ? "Processing Pay-In & Split..." : "Credit Salary & Run Split"}
+            {busy ? "Opening test pay-in..." : "Continue"}
           </button>
         </form>
+        )}
       </Modal>
     </AdminShell>
+  );
+}
+
+function PayInStatusPanel({
+  payIn,
+  busy,
+  onCancel,
+  onClose,
+}: {
+  payIn: AdminPayInOut;
+  busy: boolean;
+  onCancel: () => void;
+  onClose: () => void;
+}) {
+  const execution = payIn.split_execution;
+  const row = (label: string, value: string | null | undefined) => (
+    <div className="flex items-start justify-between gap-4 py-1.5 text-sm">
+      <dt className="text-[#667085]">{label}</dt>
+      <dd className="text-right font-medium text-[#101828] tabular-nums">{value || "—"}</dd>
+    </div>
+  );
+
+  if (payIn.status === "awaiting_payment") {
+    return (
+      <div className="space-y-4">
+        <p className="text-sm text-[#475467]">
+          Transfer this amount to the account below using the provider&apos;s sandbox bank simulator.
+          This window updates when the provider confirms the credit.
+        </p>
+        <dl className="divide-y divide-[#f2f4f7] rounded-xl border border-[#e4e4e4] px-4 py-2">
+          {row("Amount", formatMoney(payIn.expected_amount_minor, payIn.currency))}
+          {row("Account number", payIn.salary_account?.account_number)}
+          {row("Account name", payIn.salary_account?.account_name)}
+          {row("Bank", payIn.salary_account?.bank_name)}
+          {row("Expires", formatShortDate(payIn.expires_at))}
+        </dl>
+        <p role="status" aria-live="polite" className="flex items-center gap-2 text-xs text-[#667085]">
+          <span className="h-2 w-2 animate-pulse rounded-full bg-[#f79009]" aria-hidden />
+          Waiting for payment…
+        </p>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          {payIn.simulator_url && (
+            <a
+              href={payIn.simulator_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex h-11 flex-1 items-center justify-center rounded-xl bg-[#33A7F5] text-sm font-semibold text-white hover:bg-[#2986C4]"
+            >
+              Open bank simulator
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={busy}
+            className="h-11 flex-1 rounded-xl border border-[#d0d5dd] text-sm font-semibold text-[#344054] hover:bg-[#f9fafb] disabled:opacity-60"
+          >
+            {busy ? "Cancelling..." : "Cancel pay-in"}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (payIn.status === "confirmed") {
+    return (
+      <div className="space-y-4">
+        <div role="status" className="rounded-xl border border-[#abefc6] bg-[#ecfdf3] px-3 py-2 text-sm text-[#067647]">
+          Test pay-in received. The salary split ran.
+        </div>
+        <dl className="divide-y divide-[#f2f4f7] rounded-xl border border-[#e4e4e4] px-4 py-2">
+          {row("Received", formatMoney(payIn.received_amount_minor ?? 0, payIn.currency))}
+          {row("Provider reference", payIn.provider_payment_reference)}
+          {execution && row("Split reference", execution.reference)}
+          {execution && row("Split status", execution.status.replace(/_/g, " "))}
+          {execution && row("Remaining salary", formatMoney(execution.remaining_salary_minor, execution.currency))}
+        </dl>
+        {execution && execution.items.length > 0 && (
+          <ul className="space-y-1.5">
+            {execution.items.map((item, i) => (
+              <li key={`${item.rule_id ?? i}`} className="flex justify-between gap-3 text-sm">
+                <span className="truncate text-[#344054]">
+                  {item.rule_name} <span className="text-[#667085]">→ {item.destination_label}</span>
+                </span>
+                <span className="shrink-0 tabular-nums text-[#101828]">
+                  {item.status.startsWith("skipped") ? "Skipped" : formatMoney(item.allocated_amount_minor, execution.currency)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <button
+          type="button"
+          onClick={onClose}
+          className="h-11 w-full rounded-xl bg-[#33A7F5] text-sm font-semibold text-white hover:bg-[#2986C4]"
+        >
+          Done
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <p role="status" className="rounded-xl border border-[#e4e4e4] bg-[#f9fafb] px-3 py-2 text-sm text-[#475467]">
+        {payIn.status === "expired"
+          ? "This test pay-in expired before any payment arrived."
+          : "This test pay-in was cancelled."}
+      </p>
+      <button
+        type="button"
+        onClick={onClose}
+        className="h-11 w-full rounded-xl border border-[#d0d5dd] text-sm font-semibold text-[#344054] hover:bg-[#f9fafb]"
+      >
+        Close
+      </button>
+    </div>
   );
 }

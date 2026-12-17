@@ -332,3 +332,28 @@ export interface AdminUserDetailOut {
   transactions: TransactionOut[];
   executions: SplitExecutionOut[];
 }
+
+export type AdminPayInStatus = "awaiting_payment" | "confirmed" | "expired" | "cancelled";
+
+/** Admin test salary pay-in (FR-32): sent through the provider's sandbox bank simulator. */
+export interface AdminPayInOut {
+  id: string;
+  user_id: string;
+  admin_id: string;
+  status: AdminPayInStatus;
+  currency: string;
+  expected_amount_minor: number;
+  received_amount_minor: number | null;
+  provider_payment_reference: string | null;
+  created_at: string;
+  expires_at: string;
+  confirmed_at: string | null;
+  salary_account: {
+    account_number: string;
+    account_name: string | null;
+    bank_name: string | null;
+    bank_code: string | null;
+  } | null;
+  simulator_url: string | null;
+  split_execution: SplitExecutionOut | null;
+}
