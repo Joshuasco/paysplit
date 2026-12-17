@@ -1,6 +1,4 @@
 # Environments & secrets
-.env
-.env.local
 .env.*.local
 backend/.env
 frontend/.env.local
@@ -30,3 +28,4 @@ frontend/dist/
 *.log
 .DS_Store
 WhatsApp*
+config.bat

@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
+    "dev": "node init && next dev",
+    "build": "node init && next build",
+    "start": "node init && next start",
     "lint": "next lint",
     "test": "node --experimental-strip-types --test src/lib/__tests__/allocation-preview.test.ts",
     "test:e2e": "playwright test"
@@ -19,7 +19,7 @@
     "@tanstack/react-query": "^5.80.6",
     "iconsax-react": "^0.0.8",
     "lucide-react": "^0.511.0",
-    "next": "^15.3.3",
+    "next": "^16.5.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-hook-form": "^7.57.0",
