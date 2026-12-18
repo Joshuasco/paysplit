@@ -80,3 +80,24 @@ export function maskAccount(num: string | null | undefined): string {
   if (clean.length <= 4) return clean;
   return `${"*".repeat(Math.max(4, clean.length - 4))}${clean.slice(-4)}`;
 }
+
+/** "Nov 21, 2025 | 12:00PM" (admin activity tables). */
+export function formatDateBar(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const date = d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const time = d
+    .toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true })
+    .replace(" ", "");
+  return `${date} | ${time}`;
+}
+
+/** "2026-02-14" in local time. */
+export function formatIsoDay(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}

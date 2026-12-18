@@ -4,7 +4,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { AdminShell } from "@/components/layout/AdminShell";
 import { useAuth } from "@/context/auth-context";
 import { apiFetch, ApiError } from "@/lib/api";
-import { formatShortDate } from "@/lib/format";
+import { AdminPageHeading } from "@/components/admin/AdminSection";
+import { formatIsoDay } from "@/lib/format";
 
 export default function AdminSettingsPage() {
   const { admin, refreshAdmin, logoutAdmin } = useAuth();
@@ -70,6 +71,7 @@ export default function AdminSettingsPage() {
       setCurrentPw("");
       setNewPw("");
       setConfirmPw("");
+      await refreshAdmin();
       setMessage("Admin password updated successfully.");
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : "Could not change password.");
@@ -79,14 +81,16 @@ export default function AdminSettingsPage() {
   };
 
   const initials = `${admin?.first_name?.[0] ?? "A"}${admin?.last_name?.[0] ?? ""}`.toUpperCase();
+  const pwUpdated = admin?.password_updated_at
+    ? new Date(admin.password_updated_at)
+        .toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" })
+        .replaceAll("/", ".")
+    : null;
 
   return (
     <AdminShell>
-      <div className="mx-auto max-w-[1140px] space-y-6 px-4 py-8 md:px-8">
-        <div>
-          <h1 className="text-2xl font-bold text-[#101828]">Setting</h1>
-          <p className="mt-1 text-xs text-[#667085]">Dashboard / Setting</p>
-        </div>
+      <div className="mx-auto max-w-[1280px] space-y-6 px-4 py-6 sm:py-8 md:px-8">
+        <AdminPageHeading title="Setting" crumbs={[{ label: "Dashboard", href: "/admin" }, { label: "Setting" }]} />
 
         {message && (
           <div role="status" className="rounded-xl border border-[#bbf0cc] bg-[#eafaf0] px-4 py-3 text-sm text-[#0f9523]">
@@ -99,154 +103,161 @@ export default function AdminSettingsPage() {
           </div>
         )}
 
-        <div className="grid gap-6 lg:grid-cols-12">
-          <aside className="min-w-0 rounded-2xl border border-[#e4e4e4] bg-white p-4 shadow-xs sm:p-6 lg:col-span-4">
-            <div className="flex items-center gap-3">
-              <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-[#0F324A] text-base font-bold text-white">
+        <div className="grid min-w-0 gap-3 rounded-3xl border border-[#EFF0F1] bg-white p-2 sm:p-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,4.4fr)]">
+          <aside className="min-w-0 self-start rounded-2xl bg-gradient-to-b from-[#EBF6FF] to-white p-4 sm:p-5">
+            <div className="flex min-w-0 items-center gap-4">
+              <span
+                aria-hidden="true"
+                className="inline-flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#0F324A] text-lg font-semibold text-white sm:h-[72px] sm:w-[72px] sm:text-xl"
+              >
                 {initials}
               </span>
-              <div>
-                <p className="text-base font-bold text-[#101828]">
+              <div className="min-w-0">
+                <p className="text-xl font-normal text-[#101828] [overflow-wrap:anywhere]">
                   {admin?.first_name} {admin?.last_name}
                 </p>
-                <p className="text-xs font-medium text-[#2986C4]">{admin?.role_label}</p>
+                <p className="mt-1 text-xs text-[#8C8C8C]">{admin?.role_label}</p>
               </div>
             </div>
 
-            <dl className="mt-5 space-y-2 border-t border-[#f2f4f7] pt-4 text-xs">
+            <dl className="mt-5 space-y-3 border-t border-[#E4E4E4] pt-4 text-[13px]">
               <div className="flex justify-between gap-3">
-                <dt className="shrink-0 text-[#667085]">Email:</dt>
-                <dd className="min-w-0 text-right font-medium text-[#101828] [overflow-wrap:anywhere]">{admin?.email}</dd>
+                <dt className="shrink-0 text-[#8C8C8C]">Account ID:</dt>
+                <dd className="min-w-0 text-right text-[#101828] [overflow-wrap:anywhere]">{admin?.email}</dd>
               </div>
-              <div className="flex justify-between">
-                <dt className="text-[#667085]">Created:</dt>
-                <dd className="font-medium text-[#101828]">{formatShortDate(admin?.created_at)}</dd>
+              <div className="flex justify-between gap-3">
+                <dt className="shrink-0 text-[#8C8C8C]">Created:</dt>
+                <dd className="text-right text-[#101828]">{formatIsoDay(admin?.created_at)}</dd>
               </div>
             </dl>
 
             <button
               type="button"
               onClick={() => logoutAdmin("/admin/login")}
-              className="mt-6 h-10 w-full rounded-xl border border-[#d0d5dd] text-xs font-semibold text-[#344054] hover:bg-[#f5f5f5]"
+              className="mt-5 h-12 w-full rounded-xl border border-[#97D2FA] bg-white text-sm text-[#33A7F5] hover:bg-[#F5FBFF]"
             >
               Sign Out
             </button>
           </aside>
 
-          <div className="min-w-0 space-y-6 lg:col-span-8">
-            <form onSubmit={handleSaveProfile} className="rounded-2xl border border-[#e4e4e4] bg-white p-4 shadow-xs sm:p-6">
-              <h2 className="mb-4 text-base font-bold text-[#101828]">Personal details</h2>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="adm-p-first" className="mb-1 block text-xs font-medium text-[#344054]">
-                    First name
-                  </label>
-                  <input
-                    id="adm-p-first"
-                    required
-                    value={firstName}
-                    onChange={(e) => setFirstName(e.target.value)}
-                    className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm"
-                  />
+          <div className="min-w-0 space-y-3 rounded-2xl bg-[#F9F9F9] p-2 sm:p-3">
+            <form onSubmit={handleSaveProfile} className="space-y-3">
+              <h2 className="px-1 pt-1 text-base font-normal text-[#101828]">Personal details</h2>
+              <div className="rounded-2xl border border-[#F1F1F1] bg-white p-3 sm:p-4">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="adm-p-first" className={LABEL}>
+                      First name
+                    </label>
+                    <input
+                      id="adm-p-first"
+                      required
+                      value={firstName}
+                      onChange={(e) => setFirstName(e.target.value)}
+                      className={INPUT}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="adm-p-last" className={LABEL}>
+                      Last name
+                    </label>
+                    <input
+                      id="adm-p-last"
+                      required
+                      value={lastName}
+                      onChange={(e) => setLastName(e.target.value)}
+                      className={INPUT}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="adm-p-email" className={LABEL}>
+                      Email address
+                    </label>
+                    <input
+                      id="adm-p-email"
+                      disabled
+                      value={admin?.email || ""}
+                      className={`${INPUT} cursor-not-allowed text-[#667085]`}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="adm-p-phone" className={LABEL}>
+                      Phone Number
+                    </label>
+                    <input
+                      id="adm-p-phone"
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+234 803 000 0000"
+                      className={INPUT}
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="adm-p-last" className="mb-1 block text-xs font-medium text-[#344054]">
-                    Last name
-                  </label>
-                  <input
-                    id="adm-p-last"
-                    required
-                    value={lastName}
-                    onChange={(e) => setLastName(e.target.value)}
-                    className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="adm-p-email" className="mb-1 block text-xs font-medium text-[#344054]">
-                    Email address
-                  </label>
-                  <input
-                    id="adm-p-email"
-                    disabled
-                    value={admin?.email || ""}
-                    className="h-11 w-full rounded-xl border border-[#e4e4e4] bg-[#f5f5f5] px-3.5 text-sm text-[#667085]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="adm-p-phone" className="mb-1 block text-xs font-medium text-[#344054]">
-                    Phone Number
-                  </label>
-                  <input
-                    id="adm-p-phone"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm"
-                  />
-                </div>
-              </div>
-              <div className="mt-4 text-right">
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="h-10 rounded-xl bg-[#33A7F5] px-5 text-xs font-semibold text-white hover:bg-[#2986C4]"
-                >
-                  Save Details
+                <button type="submit" disabled={busy} className={`${OUTLINE_BTN} mt-4`}>
+                  Save details
                 </button>
               </div>
             </form>
 
-            <form onSubmit={handleChangePassword} className="rounded-2xl border border-[#e4e4e4] bg-white p-4 shadow-xs sm:p-6">
-              <h2 className="mb-4 text-base font-bold text-[#101828]">Security · Password</h2>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label htmlFor="adm-sec-cur" className="mb-1 block text-xs font-medium text-[#344054]">
-                    Current Password
-                  </label>
-                  <input
-                    id="adm-sec-cur"
-                    type="password"
-                    required
-                    minLength={8}
-                    value={currentPw}
-                    onChange={(e) => setCurrentPw(e.target.value)}
-                    className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm"
-                  />
+            <form onSubmit={handleChangePassword} className="space-y-3">
+              <h2 className="px-1 pt-1 text-base font-normal text-[#101828]">Security</h2>
+              <div className="rounded-2xl border border-[#F1F1F1] bg-white p-3 sm:p-4">
+                <p className="text-sm text-[#101828]">Password</p>
+                <p className="mt-0.5 text-xs text-[#8C8C8C]">
+                  {pwUpdated ? `Last updated ${pwUpdated}` : "Not changed since the account was created"}
+                </p>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="adm-sec-cur" className={LABEL}>
+                      Current Password
+                    </label>
+                    <input
+                      id="adm-sec-cur"
+                      type="password"
+                      required
+                      minLength={8}
+                      autoComplete="current-password"
+                      placeholder="Enter current password"
+                      value={currentPw}
+                      onChange={(e) => setCurrentPw(e.target.value)}
+                      className={INPUT}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="adm-sec-new" className={LABEL}>
+                      New Password
+                    </label>
+                    <input
+                      id="adm-sec-new"
+                      type="password"
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      placeholder="Enter new password"
+                      value={newPw}
+                      onChange={(e) => setNewPw(e.target.value)}
+                      className={INPUT}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="adm-sec-conf" className={LABEL}>
+                      Confirm New Password
+                    </label>
+                    <input
+                      id="adm-sec-conf"
+                      type="password"
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      placeholder="Re-enter new password"
+                      value={confirmPw}
+                      onChange={(e) => setConfirmPw(e.target.value)}
+                      className={INPUT}
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label htmlFor="adm-sec-new" className="mb-1 block text-xs font-medium text-[#344054]">
-                    New Password
-                  </label>
-                  <input
-                    id="adm-sec-new"
-                    type="password"
-                    required
-                    minLength={8}
-                    value={newPw}
-                    onChange={(e) => setNewPw(e.target.value)}
-                    className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="adm-sec-conf" className="mb-1 block text-xs font-medium text-[#344054]">
-                    Confirm New Password
-                  </label>
-                  <input
-                    id="adm-sec-conf"
-                    type="password"
-                    required
-                    minLength={8}
-                    value={confirmPw}
-                    onChange={(e) => setConfirmPw(e.target.value)}
-                    className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm"
-                  />
-                </div>
-              </div>
-              <div className="mt-4 text-right">
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="h-10 rounded-xl bg-[#33A7F5] px-5 text-xs font-semibold text-white hover:bg-[#2986C4]"
-                >
+                <button type="submit" disabled={busy} className={`${OUTLINE_BTN} mt-4`}>
                   Change password
                 </button>
               </div>
@@ -257,3 +268,9 @@ export default function AdminSettingsPage() {
     </AdminShell>
   );
 }
+
+const LABEL = "mb-1.5 block text-xs text-[#101828]";
+const INPUT =
+  "h-12 w-full rounded-xl border border-[#E4E4E4] bg-white px-3.5 text-sm text-[#101828] placeholder:text-[#8C8C8C] focus:border-[#33A7F5] focus:outline-none disabled:bg-white";
+const OUTLINE_BTN =
+  "h-9 rounded-xl border border-[#97D2FA] bg-white px-4 text-xs text-[#33A7F5] hover:bg-[#F5FBFF] disabled:opacity-50";

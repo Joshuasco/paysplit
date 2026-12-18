@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, Search } from "lucide-react";
+import { AdminPageHeading } from "@/components/admin/AdminSection";
 import { AdminShell } from "@/components/layout/AdminShell";
 import { Modal } from "@/components/ui/Modal";
 import { ResponsiveTable } from "@/components/ui/ResponsiveTable";
@@ -114,10 +115,7 @@ export default function AdminUsersPage() {
   return (
     <AdminShell>
       <div className="mx-auto max-w-[1280px] space-y-6 px-4 py-6 sm:py-8 md:px-8">
-        <div>
-          <h1 className="text-2xl font-bold text-[#101828]">Users</h1>
-          <p className="mt-1 text-xs text-[#667085]">Dashboard / Manage Users</p>
-        </div>
+        <AdminPageHeading title="Users" crumbs={[{ label: "Dashboard", href: "/admin" }, { label: "Manage Users" }]} />
 
         <section className="grid gap-4 sm:grid-cols-3">
           <div className="rounded-2xl border border-[#e4e4e4] bg-white p-5">

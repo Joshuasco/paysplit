@@ -87,3 +87,14 @@ dialog::backdrop {
     #e2e8f0 12px
   );
 }
+
+/* Admin wallet progress (design: dark diagonal stripes on a pale track). */
+.striped-fill-dark {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #121212,
+    #121212 4px,
+    #2e2e2e 4px,
+    #2e2e2e 8px
+  );
+}
