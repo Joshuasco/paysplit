@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState, type FormEvent } from "react";
+import { Suspense, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -19,6 +19,7 @@ import {
 import { CustomerShell } from "@/components/layout/CustomerShell";
 import { Modal } from "@/components/ui/Modal";
 import { BankCombobox } from "@/components/ui/BankCombobox";
+import { useAccountLookup, usePrefillFromLookup } from "@/lib/use-account-lookup";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useAuth } from "@/context/auth-context";
 import { apiFetch, ApiError } from "@/lib/api";
@@ -75,9 +76,7 @@ function DestinationsContent() {
   const [bCat, setBCat] = useState<BeneficiaryCategory>("Family");
   const [bBankCode, setBBankCode] = useState("");
   const [bAcctNumber, setBAcctNumber] = useState("");
-  const [bResolvedName, setBResolvedName] = useState("");
   const [bNarration, setBNarration] = useState("");
-  const [resolving, setResolving] = useState(false);
 
   const isVerified = user?.kyc_status === "approved";
 
@@ -109,18 +108,9 @@ function DestinationsContent() {
     enabled: Boolean(user),
   });
 
-  useEffect(() => {
-    if (bBankCode && bAcctNumber.length === 10 && isVerified) {
-      setResolving(true);
-      setBResolvedName("");
-      apiFetch<{ account_name: string }>(
-        `/destinations/banks/resolve?bank_code=${encodeURIComponent(bBankCode)}&account_number=${encodeURIComponent(bAcctNumber)}`,
-      )
-        .then((res) => setBResolvedName(res.account_name))
-        .catch(() => setBResolvedName(""))
-        .finally(() => setResolving(false));
-    }
-  }, [bBankCode, bAcctNumber, isVerified]);
+  const acctLookup = useAccountLookup(bBankCode, bAcctNumber, isVerified && addBenOpen);
+  const bResolvedName = acctLookup.name;
+  usePrefillFromLookup(bResolvedName, setBLabel);
 
   const activeWallet = wallets.find((w) => w.id === selectedWalletId) || null;
   const activeBen = beneficiaries.find((b) => b.id === selectedBenId) || null;
@@ -212,7 +202,11 @@ function DestinationsContent() {
   const handleSaveBeneficiary = async (e: FormEvent) => {
     e.preventDefault();
     if (!bResolvedName) {
-      setFormError("Verify the 10-digit account number before saving.");
+      setFormError(
+        acctLookup.status === "checking"
+          ? "Still checking the account. Please wait a moment."
+          : acctLookup.error || "Choose a bank and enter a 10-digit account number to verify it first.",
+      );
       return;
     }
     setFormError(null);
@@ -234,7 +228,6 @@ function DestinationsContent() {
       setAddBenOpen(false);
       setBLabel("");
       setBAcctNumber("");
-      setBResolvedName("");
       setBNarration("");
       await refreshAll();
     } catch (err) {
@@ -927,14 +920,19 @@ function DestinationsContent() {
                 value={bAcctNumber}
                 onChange={(e) => setBAcctNumber(e.target.value.replace(/\D/g, ""))}
                 placeholder="e.g. 0123456789"
+                aria-describedby="ben-acct-status"
+                aria-invalid={acctLookup.status === "error" || undefined}
                 className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm tabular-nums"
               />
-              {resolving && <p className="mt-1 text-xs text-[#667085]">Resolving name...</p>}
-              {bResolvedName && (
-                <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-[#0f9523]">
-                  <Check className="h-3.5 w-3.5" /> {bResolvedName}
-                </p>
-              )}
+              <p id="ben-acct-status" aria-live="polite" className="mt-1 min-h-4 text-xs">
+                {acctLookup.status === "checking" && <span className="text-[#667085]">Looking up account...</span>}
+                {acctLookup.status === "found" && (
+                  <span className="inline-flex items-center gap-1 font-semibold text-[#0f9523]">
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" /> {bResolvedName}
+                  </span>
+                )}
+                {acctLookup.status === "error" && <span className="text-[#d92d20]">{acctLookup.error}</span>}
+              </p>
             </div>
             <div>
               <label htmlFor="ben-cat" className="mb-1 block text-sm font-medium text-[#344054]">

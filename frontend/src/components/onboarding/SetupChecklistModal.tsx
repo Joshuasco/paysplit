@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Briefcase, CheckCircle2, ChevronDown, FileText, Lock, RefreshCw, Users, Wallet, type LucideIcon } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { BankCombobox } from "@/components/ui/BankCombobox";
+import { useAccountLookup, usePrefillFromLookup } from "@/lib/use-account-lookup";
 import { formatMoney } from "@/lib/format";
 import { useAuth } from "@/context/auth-context";
 import { apiFetch, ApiError } from "@/lib/api";
@@ -89,12 +90,10 @@ export function SetupChecklistModal({
   // Step 3: Create First Beneficiary
   const [bankCode, setBankCode] = useState("");
   const [acctNumber, setAcctNumber] = useState("");
-  const [resolvedAcctName, setResolvedAcctName] = useState("");
   const [benLabel, setBenLabel] = useState("");
   const [benCategory, setBenCategory] = useState<BeneficiaryCategory>("Family");
   const [benNarration, setBenNarration] = useState("");
   const [createdBen, setCreatedBen] = useState<BeneficiaryOut | null>(null);
-  const [resolvingBank, setResolvingBank] = useState(false);
 
   // Step 4: Create First Split Rule
   const [ruleName, setRuleName] = useState("");
@@ -122,22 +121,10 @@ export function SetupChecklistModal({
     enabled: open,
   });
 
-  useEffect(() => {
-    if (bankCode && acctNumber.length === 10) {
-      setResolvingBank(true);
-      setResolvedAcctName("");
-      apiFetch<{ account_name: string }>(
-        `/destinations/banks/resolve?bank_code=${encodeURIComponent(bankCode)}&account_number=${encodeURIComponent(acctNumber)}`,
-      )
-        .then((res) => {
-          setResolvedAcctName(res.account_name);
-          // D3: beneficiary name is pre-filled from the bank lookup and stays editable.
-          setBenLabel((prev) => prev || res.account_name);
-        })
-        .catch(() => setResolvedAcctName(""))
-        .finally(() => setResolvingBank(false));
-    }
-  }, [bankCode, acctNumber]);
+  const acctLookup = useAccountLookup(bankCode, acctNumber, open);
+  const resolvedAcctName = acctLookup.name;
+  // D3: beneficiary name is pre-filled from the bank lookup and stays editable.
+  usePrefillFromLookup(resolvedAcctName, setBenLabel);
 
   const allWallets = useMemo(
     () =>
@@ -490,10 +477,7 @@ export function SetupChecklistModal({
               id="setup-bname"
               banks={banks}
               value={bankCode}
-              onChange={(code) => {
-                setBankCode(code);
-                setResolvedAcctName("");
-              }}
+              onChange={setBankCode}
               inputClassName="h-[60px] rounded-lg border-[#E4E7EC]"
             />
           </div>
@@ -509,11 +493,14 @@ export function SetupChecklistModal({
                 onChange={(e) => setAcctNumber(e.target.value.replace(/\D/g, ""))}
                 placeholder="e.g 1234567898"
                 aria-describedby="setup-bacct-status"
+                aria-invalid={acctLookup.status === "error" || undefined}
                 className={`${FIELD} tabular-nums`}
               />
               <p id="setup-bacct-status" aria-live="polite" className="mt-1.5 min-h-5 text-[13px]">
-                {resolvingBank ? (
+                {acctLookup.status === "checking" ? (
                   <span className="text-[#667085]">Checking account...</span>
+                ) : acctLookup.status === "error" ? (
+                  <span className="text-[#D92D20]">{acctLookup.error}</span>
                 ) : resolvedAcctName ? (
                   <span className="inline-flex items-center gap-1.5 text-[#17B26A]">
                     {resolvedAcctName} <CheckCircle2 className="h-4 w-4 fill-[#17B26A] text-white" aria-hidden="true" />
