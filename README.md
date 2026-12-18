@@ -150,7 +150,9 @@ Open http://localhost:3000. The admin portal is at http://localhost:3000/admin/l
 
 ### 3. Create an admin account
 
-There is no public sign-up for admins. Create one directly in the `admin_users` table, using a password hash made with the app's own helper:
+There is no public sign-up for admins. The easiest way is to set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in `backend/.env` (or in your host's environment settings). On every server start, the backend creates that admin if no admin with that email exists yet. It never changes an existing admin, so a password changed later in the admin settings is kept.
+
+To add more admins by hand, insert them into the `admin_users` table, using a password hash made with the app's own helper:
 
 ```bash
 cd backend
@@ -175,6 +177,7 @@ Copy `backend/.env.example` and fill it in. Never commit `.env`.
 | `APP_ENV` | `development`, `staging` or `production`. In development, `localhost` and `127.0.0.1` are both accepted as CORS origins. |
 | `FRONTEND_URL`, `CORS_ORIGINS` | Frontend address(es), comma-separated. In production, set these to the deployed frontend URL. |
 | `JWT_SECRET_KEY`, `ADMIN_JWT_SECRET_KEY` | Separate signing keys for customer and admin tokens (at least 32 characters each, kept secret). |
+| `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` | First admin account, created once on server start if it does not exist yet. Optional: `BOOTSTRAP_ADMIN_FIRST_NAME`, `BOOTSTRAP_ADMIN_LAST_NAME`. |
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES`, `JWT_REFRESH_TOKEN_EXPIRE_DAYS` | Token lifetimes (defaults: 15 minutes and 30 days). Refresh tokens are single-use and rotated on every refresh. |
 | `DATABASE_URL` | Postgres connection string. It is converted to `postgresql+asyncpg://` automatically. |
 | `STORAGE_PROVIDER` | `auto`, `s3`, `supabase` or `local`. |
