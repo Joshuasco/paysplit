@@ -100,7 +100,7 @@ export default function AdminSettingsPage() {
         )}
 
         <div className="grid gap-6 lg:grid-cols-12">
-          <aside className="rounded-2xl border border-[#e4e4e4] bg-white p-6 shadow-xs lg:col-span-4">
+          <aside className="min-w-0 rounded-2xl border border-[#e4e4e4] bg-white p-4 shadow-xs sm:p-6 lg:col-span-4">
             <div className="flex items-center gap-3">
               <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-[#0F324A] text-base font-bold text-white">
                 {initials}
@@ -114,9 +114,9 @@ export default function AdminSettingsPage() {
             </div>
 
             <dl className="mt-5 space-y-2 border-t border-[#f2f4f7] pt-4 text-xs">
-              <div className="flex justify-between">
-                <dt className="text-[#667085]">Email:</dt>
-                <dd className="font-medium text-[#101828]">{admin?.email}</dd>
+              <div className="flex justify-between gap-3">
+                <dt className="shrink-0 text-[#667085]">Email:</dt>
+                <dd className="min-w-0 text-right font-medium text-[#101828] [overflow-wrap:anywhere]">{admin?.email}</dd>
               </div>
               <div className="flex justify-between">
                 <dt className="text-[#667085]">Created:</dt>
@@ -133,8 +133,8 @@ export default function AdminSettingsPage() {
             </button>
           </aside>
 
-          <div className="space-y-6 lg:col-span-8">
-            <form onSubmit={handleSaveProfile} className="rounded-2xl border border-[#e4e4e4] bg-white p-6 shadow-xs">
+          <div className="min-w-0 space-y-6 lg:col-span-8">
+            <form onSubmit={handleSaveProfile} className="rounded-2xl border border-[#e4e4e4] bg-white p-4 shadow-xs sm:p-6">
               <h2 className="mb-4 text-base font-bold text-[#101828]">Personal details</h2>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
@@ -195,7 +195,7 @@ export default function AdminSettingsPage() {
               </div>
             </form>
 
-            <form onSubmit={handleChangePassword} className="rounded-2xl border border-[#e4e4e4] bg-white p-6 shadow-xs">
+            <form onSubmit={handleChangePassword} className="rounded-2xl border border-[#e4e4e4] bg-white p-4 shadow-xs sm:p-6">
               <h2 className="mb-4 text-base font-bold text-[#101828]">Security · Password</h2>
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="sm:col-span-2">

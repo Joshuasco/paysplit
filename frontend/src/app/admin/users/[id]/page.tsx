@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { AdminShell } from "@/components/layout/AdminShell";
+import { ResponsiveTable } from "@/components/ui/ResponsiveTable";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { apiFetch } from "@/lib/api";
 import { formatMoney, formatOrdinalDay, formatRuleValue, formatShortDate } from "@/lib/format";
@@ -25,7 +26,7 @@ export default function AdminUserDetailPage() {
 
   return (
     <AdminShell>
-      <div className="mx-auto max-w-[1280px] space-y-6 px-4 py-8 md:px-8">
+      <div className="mx-auto max-w-[1280px] space-y-6 px-4 py-6 sm:py-8 md:px-8">
         <div>
           <Link
             href="/admin/users"
@@ -39,19 +40,19 @@ export default function AdminUserDetailPage() {
           <div className="h-64 animate-pulse rounded-2xl border border-[#e4e4e4] bg-white" />
         ) : (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#e4e4e4] bg-white p-6">
-              <div>
-                <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#e4e4e4] bg-white p-4 sm:p-6">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <h1 className="text-xl font-bold text-[#101828]">
                     {detail.profile.first_name} {detail.profile.last_name}
                   </h1>
                   <StatusBadge status={detail.profile.kyc_status} />
                 </div>
-                <p className="mt-1 text-xs text-[#667085]">
+                <p className="mt-1 text-xs text-[#667085] [overflow-wrap:anywhere]">
                   {detail.profile.email} · Country: {detail.profile.country || "—"}
                 </p>
               </div>
-              <div className="text-right text-xs">
+              <div className="text-xs sm:text-right">
                 <p className="text-[#667085]">Total Salary Paid</p>
                 <p className="mt-0.5 text-lg font-bold tabular-nums text-[#101828]">
                   {formatMoney(detail.summary.total_salary_paid_minor, "NGN")}
@@ -83,7 +84,11 @@ export default function AdminUserDetailPage() {
             </div>
 
             {/* 5 Tabs (WhatsApp #2, #3, #4, #8) */}
-            <div className="flex flex-wrap gap-1 rounded-xl border border-[#e4e4e4] bg-white p-1 text-xs font-medium">
+            <div
+              role="group"
+              aria-label="User details sections"
+              className="flex gap-1 overflow-x-auto rounded-xl border border-[#e4e4e4] bg-white p-1 text-xs font-medium [scrollbar-width:none]"
+            >
               {[
                 { id: "transactions" as const, label: "Transactions" },
                 { id: "split" as const, label: "Split" },
@@ -94,8 +99,9 @@ export default function AdminUserDetailPage() {
                 <button
                   key={t.id}
                   type="button"
+                  aria-pressed={tab === t.id}
                   onClick={() => setTab(t.id)}
-                  className={`rounded-lg px-4 py-2 ${
+                  className={`shrink-0 whitespace-nowrap rounded-lg px-4 py-2 ${
                     tab === t.id ? "bg-[#EBF6FE] font-semibold text-[#2986C4]" : "text-[#667085]"
                   }`}
                 >
@@ -104,69 +110,74 @@ export default function AdminUserDetailPage() {
               ))}
             </div>
 
-            <div className="rounded-2xl border border-[#e4e4e4] bg-white p-6">
+            <div className="min-w-0 rounded-2xl border border-[#e4e4e4] bg-white p-4 sm:p-6">
               {tab === "transactions" && (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-[#e4e4e4] text-[#667085]">
-                        <th scope="col" className="py-2 font-medium">Reference</th>
-                        <th scope="col" className="py-2 font-medium">Destination</th>
-                        <th scope="col" className="py-2 font-medium">Category</th>
-                        <th scope="col" className="py-2 font-medium">Date</th>
-                        <th scope="col" className="py-2 font-medium">Status</th>
-                        <th scope="col" className="py-2 text-right font-medium">Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#f2f4f7]">
-                      {detail.transactions.map((t) => (
-                        <tr key={t.id}>
-                          <td className="py-3 font-medium text-[#101828]">{t.reference}</td>
-                          <td className="py-3 text-[#475467]">{t.destination_label}</td>
-                          <td className="py-3 text-[#667085]">{t.category_label}</td>
-                          <td className="py-3 text-[#667085]">{formatShortDate(t.created_at)}</td>
-                          <td className="py-3"><StatusBadge status={t.status} /></td>
-                          <td className="py-3 text-right font-semibold tabular-nums text-[#101828]">
-                            {formatMoney(t.amount_minor, t.currency)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <ResponsiveTable
+                  caption="Transactions"
+                  rows={detail.transactions}
+                  rowKey={(t) => t.id}
+                  empty="No transactions yet."
+                  minTableWidth="min-w-[640px]"
+                  columns={[
+                    {
+                      key: "ref",
+                      header: "Reference",
+                      primary: true,
+                      className: "max-w-[200px]",
+                      cell: (t) => (
+                        <p className="md:truncate font-mono font-semibold text-[#101828] [overflow-wrap:anywhere]" title={t.reference}>
+                          {t.reference}
+                        </p>
+                      ),
+                    },
+                    { key: "dest", header: "Destination", className: "text-[#475467]", cell: (t) => t.destination_label },
+                    { key: "cat", header: "Category", className: "text-[#667085]", cell: (t) => t.category_label },
+                    { key: "date", header: "Date", className: "whitespace-nowrap text-[#667085]", cell: (t) => formatShortDate(t.created_at) },
+                    { key: "status", header: "Status", cell: (t) => <StatusBadge status={t.status} /> },
+                    {
+                      key: "amount",
+                      header: "Amount",
+                      align: "right",
+                      className: "whitespace-nowrap",
+                      cell: (t) => <span className="font-semibold tabular-nums text-[#101828]">{formatMoney(t.amount_minor, t.currency)}</span>,
+                    },
+                  ]}
+                />
               )}
 
               {tab === "split" && (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-[#e4e4e4] text-[#667085]">
-                        <th scope="col" className="py-2 font-medium">Priority</th>
-                        <th scope="col" className="py-2 font-medium">Rule Name</th>
-                        <th scope="col" className="py-2 font-medium">Destination</th>
-                        <th scope="col" className="py-2 font-medium">Allocation</th>
-                        <th scope="col" className="py-2 font-medium">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#f2f4f7]">
-                      {detail.split_rules.map((r) => (
-                        <tr key={r.id}>
-                          <td className="py-3 font-bold text-[#2986C4]">#{r.priority}</td>
-                          <td className="py-3 font-semibold text-[#101828]">{r.name}</td>
-                          <td className="py-3 text-[#475467]">{r.destination_label}</td>
-                          <td className="py-3 tabular-nums">
-                            {formatRuleValue(r.allocation_method, r.allocation_value, "NGN")}
-                          </td>
-                          <td className="py-3"><StatusBadge status={r.status} /></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <ResponsiveTable
+                  caption="Split rules"
+                  rows={detail.split_rules}
+                  rowKey={(r) => r.id}
+                  empty="No split rules yet."
+                  columns={[
+                    {
+                      key: "name",
+                      header: "Rule Name",
+                      primary: true,
+                      cell: (r) => (
+                        <p className="font-semibold text-[#101828]">
+                          <span className="mr-1.5 font-bold text-[#2986C4]">#{r.priority}</span>
+                          {r.name}
+                        </p>
+                      ),
+                    },
+                    { key: "dest", header: "Destination", className: "text-[#475467]", cell: (r) => r.destination_label },
+                    {
+                      key: "alloc",
+                      header: "Allocation",
+                      className: "whitespace-nowrap tabular-nums",
+                      cell: (r) => formatRuleValue(r.allocation_method, r.allocation_value, "NGN"),
+                    },
+                    { key: "status", header: "Status", cell: (r) => <StatusBadge status={r.status} /> },
+                  ]}
+                />
               )}
 
               {tab === "wallets" && (
-                <div className="grid gap-4 sm:grid-cols-3">
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {detail.wallets.length === 0 && <p className="text-xs text-[#667085]">No wallets yet.</p>}
                   {detail.wallets.map((w) => (
                     <div key={w.id} className="rounded-xl border border-[#e4e4e4] p-4">
                       <p className="text-sm font-bold text-[#101828]">{w.name}</p>
@@ -180,28 +191,18 @@ export default function AdminUserDetailPage() {
               )}
 
               {tab === "beneficiary" && (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-[#e4e4e4] text-[#667085]">
-                        <th scope="col" className="py-2 font-medium">Recipient</th>
-                        <th scope="col" className="py-2 font-medium">Bank Name</th>
-                        <th scope="col" className="py-2 font-medium">Account Number (Masked)</th>
-                        <th scope="col" className="py-2 font-medium">Category</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#f2f4f7]">
-                      {detail.beneficiaries.map((b) => (
-                        <tr key={b.id}>
-                          <td className="py-3 font-semibold text-[#101828]">{b.name}</td>
-                          <td className="py-3 text-[#475467]">{b.bank_name}</td>
-                          <td className="py-3 tabular-nums">{b.masked_account_number}</td>
-                          <td className="py-3 text-[#667085]">{b.category}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <ResponsiveTable
+                  caption="Saved beneficiaries"
+                  rows={detail.beneficiaries}
+                  rowKey={(b) => b.id}
+                  empty="No beneficiaries yet."
+                  columns={[
+                    { key: "name", header: "Recipient", primary: true, cell: (b) => <p className="font-semibold text-[#101828]">{b.name}</p> },
+                    { key: "bank", header: "Bank Name", className: "text-[#475467]", cell: (b) => b.bank_name },
+                    { key: "acct", header: "Account Number (Masked)", className: "tabular-nums", cell: (b) => b.masked_account_number },
+                    { key: "cat", header: "Category", className: "text-[#667085]", cell: (b) => b.category },
+                  ]}
+                />
               )}
 
               {tab === "profile" && (
@@ -221,8 +222,8 @@ export default function AdminUserDetailPage() {
                     ) : (
                       detail.kyc_verifications.map((k) => (
                         <div key={k.id} className="rounded-xl border border-[#e4e4e4] p-3 text-xs">
-                          <div className="flex items-center justify-between">
-                            <span className="font-semibold uppercase text-[#101828]">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="min-w-0 font-semibold uppercase text-[#101828] [overflow-wrap:anywhere]">
                               {k.id_type} ({k.provider_name}) · {k.masked_id_number}
                             </span>
                             <StatusBadge status={k.status} />
