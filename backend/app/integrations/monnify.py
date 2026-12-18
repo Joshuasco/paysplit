@@ -60,6 +60,21 @@ def verify_monnify_webhook_signature(raw_body: bytes, signature_header: str, sec
     return hmac.compare_digest(signature_header.strip().lower(), computed.lower())
 
 
+def _json_or_unavailable(resp: httpx.Response) -> dict[str, Any]:
+    """Parse a Monnify JSON body. An outage page (HTML 5xx) becomes a clean, readable error payload."""
+    try:
+        payload = resp.json()
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
+        return payload
+    return {
+        "requestSuccessful": False,
+        "responseCode": str(resp.status_code),
+        "responseMessage": f"Monnify is temporarily unavailable (HTTP {resp.status_code}). Please try again shortly.",
+    }
+
+
 class MonnifyPaymentProvider(PaymentProvider):
     """Monnify REST API client implementing PaySplit's PaymentProvider port."""
 
@@ -95,7 +110,7 @@ class MonnifyPaymentProvider(PaymentProvider):
                 f"{self.base_url}/api/v1/auth/login",
                 headers={"Authorization": f"Basic {creds}"},
             )
-            payload = resp.json()
+            payload = _json_or_unavailable(resp)
             if not resp.is_success or not payload.get("requestSuccessful"):
                 raise MonnifyApiError(resp.status_code, str(payload.get("responseCode", "auth_error")), payload.get("responseMessage", "Monnify auth failed"), payload)
             self._access_token = (payload.get("responseBody") or {}).get("accessToken")
@@ -110,10 +125,7 @@ class MonnifyPaymentProvider(PaymentProvider):
             async with httpx.AsyncClient(timeout=25.0) as client:
                 headers = await self._auth_headers(client)
                 resp = await client.request(method, url, json=json_body, params=params, headers=headers)
-        try:
-            payload = resp.json()
-        except Exception:
-            payload = {"responseMessage": resp.text, "responseCode": str(resp.status_code)}
+        payload = _json_or_unavailable(resp)
         if not resp.is_success or not payload.get("requestSuccessful", False):
             raise MonnifyApiError(
                 status_code=resp.status_code,
@@ -173,7 +185,7 @@ class MonnifyPaymentProvider(PaymentProvider):
     async def resolve_bank_account(self, *, bank_code: str, account_number: str) -> ResolvedBankAccount:
         data = await self._request(
             "GET",
-            "/api/v1/disbursements/account/validate",
+            "/api/v2/disbursements/account/validate",
             params={"accountNumber": account_number, "bankCode": bank_code},
         )
         return ResolvedBankAccount(

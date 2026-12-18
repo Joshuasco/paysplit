@@ -36,6 +36,7 @@ WhatsApp*
 # (an unanchored "paysplit*" would also hide frontend/public/brand/paysplit-logo.png).
 /paysplit ui_ux/
 /links for*
+/demo/
 /EXECUTION_PLAN.md
 /PROGRESS.md
 

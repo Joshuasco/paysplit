@@ -104,7 +104,8 @@ async def record_salary_pay_in(
         if admin_request is not None:
             trigger_type = SplitExecutionTrigger.ADMIN_TEST
             initiated_by_admin_id = admin_request.admin_id
-            pay_cycle_key = f"admin-test:{admin_request.id}"
+            # split_executions.pay_cycle_key is VARCHAR(32): "test:" + 27 hex chars of the request id.
+            pay_cycle_key = f"test:{admin_request.id.replace('-', '')[:27]}"
 
     provider_acct = await get_or_create_ledger_account(
         session,

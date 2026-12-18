@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import sentry_sdk
+import structlog
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
@@ -24,7 +25,8 @@ from app.api.routes import (
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.core.rate_limit import limiter
-from app.db.base import get_db
+from app.db.base import AsyncSessionLocal, get_db
+from app.services.admin_bootstrap import ensure_bootstrap_admin
 from app.services.scheduler import start_scheduler, stop_scheduler
 
 settings = get_settings()
@@ -39,6 +41,10 @@ if settings.sentry_dsn:
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Application startup/shutdown hooks."""
     if settings.app_env != "test":
+        try:
+            await ensure_bootstrap_admin(AsyncSessionLocal)
+        except Exception as exc:  # never block startup on this; the admin can be created on the next start
+            structlog.get_logger(__name__).error("bootstrap_admin_failed", error=type(exc).__name__)
         start_scheduler()
     try:
         yield

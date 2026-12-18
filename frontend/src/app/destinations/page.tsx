@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { CustomerShell } from "@/components/layout/CustomerShell";
 import { Modal } from "@/components/ui/Modal";
+import { BankCombobox } from "@/components/ui/BankCombobox";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { useAuth } from "@/context/auth-context";
 import { apiFetch, ApiError } from "@/lib/api";
@@ -903,18 +904,14 @@ function DestinationsContent() {
             <label htmlFor="ben-bank" className="mb-1 block text-sm font-medium text-[#344054]">
               Bank Name *
             </label>
-            <select
+            <BankCombobox
               id="ben-bank"
               required
+              banks={banks}
               value={bBankCode}
-              onChange={(e) => setBBankCode(e.target.value)}
-              className="h-11 w-full rounded-xl border border-[#d0d5dd] bg-white px-3 text-sm"
-            >
-              <option value="">Select bank...</option>
-              {banks.map((b) => (
-                <option key={b.code} value={b.code}>{b.name}</option>
-              ))}
-            </select>
+              onChange={setBBankCode}
+              placeholder="Type to search, e.g. Access Bank"
+            />
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, Check, SlidersHorizontal, Users, Wallet } from "lucide-react";
+import { Briefcase, CheckCircle2, ChevronDown, FileText, Lock, RefreshCw, Users, Wallet, type LucideIcon } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
-import { PrioritySelect } from "@/components/ui/PrioritySlider";
+import { BankCombobox } from "@/components/ui/BankCombobox";
+import { formatMoney } from "@/lib/format";
 import { useAuth } from "@/context/auth-context";
 import { apiFetch, ApiError } from "@/lib/api";
 import type {
@@ -17,12 +18,45 @@ import type {
   WalletOut,
 } from "@/lib/types";
 
-const STEPS = [
-  { id: 1, title: "Income", subtitle: "Salary Info", Icon: Building2 },
-  { id: 2, title: "Wallets", subtitle: "Savings Pocket", Icon: Wallet },
-  { id: 3, title: "Recipients", subtitle: "Beneficiary", Icon: Users },
-  { id: 4, title: "Rules", subtitle: "Split Strategy", Icon: SlidersHorizontal },
-] as const;
+const STEPS: ReadonlyArray<{ id: number; title: string; subtitle: string; Icon: LucideIcon }> = [
+  { id: 1, title: "Income", subtitle: "Salary Info", Icon: Briefcase },
+  { id: 2, title: "Wallets", subtitle: "Savings Pocket", Icon: Lock },
+  { id: 3, title: "Recipients", subtitle: "Beneficiary", Icon: FileText },
+  { id: 4, title: "Rules", subtitle: "Split Strategy", Icon: RefreshCw },
+];
+
+const ACCENT_SWATCH: Record<string, string> = {
+  Green: "#17B26A",
+  Orange: "#F79009",
+  Purple: "#7A5AF8",
+  Blue: "#33A7F5",
+};
+
+// Figma "salary split" field styles: 60px fields, 8px radius, light border.
+const FIELD =
+  "h-[60px] w-full rounded-lg border border-[#E4E7EC] bg-white px-3.5 text-sm text-[#101828] placeholder:text-[#98A2B3] disabled:bg-[#f5f5f5]";
+const SELECT = `${FIELD} appearance-none pr-11`;
+
+/** Native select with the design's chevron (keeps native keyboard and mobile pickers). */
+function SelectBox({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return (
+    <div className={`relative ${className}`}>
+      {children}
+      <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-[#475467]" />
+    </div>
+  );
+}
+
+const ordinal = (n: number) => {
+  const rem100 = n % 100;
+  const suffix = rem100 >= 11 && rem100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
+  return `${n}${suffix}`;
+};
+const LABEL = "mb-1.5 block text-[13px] font-medium text-[#344054]";
+const BTN_PRIMARY =
+  "h-[60px] rounded-lg bg-[#33A7F5] text-sm font-medium text-white hover:bg-[#2986C4] disabled:opacity-60";
+const BTN_SECONDARY =
+  "h-[60px] rounded-lg border border-[#D0D5DD] bg-white text-sm font-medium text-[#344054] hover:bg-[#f9fafb]";
 
 export function SetupChecklistModal({
   open,
@@ -73,33 +107,37 @@ export function SetupChecklistModal({
   const { data: banks = [] } = useQuery({
     queryKey: ["banks"],
     queryFn: () => apiFetch<BankInfo[]>("/destinations/banks"),
-    enabled: open && user?.kyc_status === "approved",
+    enabled: open,
   });
 
   const { data: existingWallets = [] } = useQuery({
     queryKey: ["wallets"],
     queryFn: () => apiFetch<WalletOut[]>("/destinations/wallets"),
-    enabled: open && user?.kyc_status === "approved",
+    enabled: open,
   });
 
   const { data: existingBens = [] } = useQuery({
     queryKey: ["beneficiaries"],
     queryFn: () => apiFetch<BeneficiaryOut[]>("/destinations/beneficiaries"),
-    enabled: open && user?.kyc_status === "approved",
+    enabled: open,
   });
 
   useEffect(() => {
-    if (bankCode && acctNumber.length === 10 && user?.kyc_status === "approved") {
+    if (bankCode && acctNumber.length === 10) {
       setResolvingBank(true);
       setResolvedAcctName("");
       apiFetch<{ account_name: string }>(
         `/destinations/banks/resolve?bank_code=${encodeURIComponent(bankCode)}&account_number=${encodeURIComponent(acctNumber)}`,
       )
-        .then((res) => setResolvedAcctName(res.account_name))
+        .then((res) => {
+          setResolvedAcctName(res.account_name);
+          // D3: beneficiary name is pre-filled from the bank lookup and stays editable.
+          setBenLabel((prev) => prev || res.account_name);
+        })
         .catch(() => setResolvedAcctName(""))
         .finally(() => setResolvingBank(false));
     }
-  }, [bankCode, acctNumber, user?.kyc_status]);
+  }, [bankCode, acctNumber]);
 
   const allWallets = useMemo(
     () =>
@@ -252,241 +290,216 @@ export function SetupChecklistModal({
     }
   };
 
+  const lastStepTitle =
+    step === 1 ? "Salary Income Source" : step === 2 ? "Create First Wallet" : step === 3 ? "Create First Recipient/Beneficiary" : "Create First Split Rule";
+
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Configure your Salary Partitions"
-      subtitle="Complete 4 steps to activate automated payroll distribution."
-      maxWidthClass="max-w-[640px]"
-    >
-      {/* 4-Step Horizontal Stepper (PRD §6.2) */}
-      <nav aria-label="Setup steps" className="mb-6">
-        <ol className="grid grid-cols-4 gap-2">
-          {STEPS.map(({ id, title, subtitle, Icon }) => {
-            const done = step > id;
+    <Modal open={open} onClose={onClose} maxWidthClass="max-w-[674px]" hideCloseButton>
+      {/* Header: centred title on a soft grey wash (Figma "salary split") */}
+      <div className="-mx-6 -mt-6 rounded-t-[20px] bg-[radial-gradient(120%_100%_at_50%_0%,#ECEEF1_0%,#F5F6F8_35%,#FFFFFF_75%)] px-6 pb-2 pt-9 text-center md:-mx-7 md:-mt-7 md:px-7">
+        <h2 className="font-display text-[22px] font-semibold text-[#101828]">Configure your Salary Partitions</h2>
+        <p className="mt-1 text-[13px] text-[#475467]">Complete 4 steps to activate automated payroll distribution.</p>
+      </div>
+
+      {/* 4-step progress with connecting nodes */}
+      <nav aria-label="Setup progress" className="mt-4">
+        <ol className="grid grid-cols-4">
+          {STEPS.map(({ id, title, subtitle, Icon }, index) => {
+            const reached = step >= id;
             const current = step === id;
+            const next = STEPS[index + 1];
             return (
               <li
                 key={id}
                 aria-current={current ? "step" : undefined}
-                className="flex flex-col items-center text-center"
+                className="relative flex flex-col items-center text-center"
               >
-                <div
-                  className={`flex h-10 w-10 items-center justify-center rounded-full border text-sm font-semibold transition ${
-                    done
-                      ? "border-[#33A7F5] bg-[#33A7F5] text-white"
-                      : current
-                        ? "border-[#33A7F5] bg-[#EBF6FE] text-[#2986C4]"
-                        : "border-[#e4e4e4] bg-[#f5f5f5] text-[#667085]"
+                {next && (
+                  // Connector to the next step: solid once passed; from the current step, a light
+                  // line ends in a progress node; ahead of that, a pale track.
+                  <span aria-hidden="true" className="absolute left-[calc(50%+24px)] right-[calc(-50%+24px)] top-6 h-0.5 -translate-y-1/2">
+                    {step > id ? (
+                      <span className="absolute inset-0 bg-[#33A7F5]" />
+                    ) : step === id ? (
+                      <>
+                        <span className="absolute inset-0 bg-[#EEEEEE]" />
+                        <span className="absolute inset-y-0 left-0 w-[43%] bg-[#99D3FA]" />
+                        <span className="absolute left-[43%] top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#33A7F5]" />
+                      </>
+                    ) : (
+                      <span className="absolute inset-0 bg-[#EEEEEE]" />
+                    )}
+                  </span>
+                )}
+                <span
+                  className={`relative z-10 flex h-12 w-12 items-center justify-center rounded-[10px] ${
+                    reached ? "bg-[#D2EDFF] text-[#33A7F5]" : "border border-[#DDDDDD] bg-white text-[#C4C4C4]"
                   }`}
                 >
-                  {done ? <Check className="h-4 w-4" /> : <Icon className="h-4 w-4" />}
-                </div>
-                <span className="mt-1.5 text-xs font-semibold text-[#101828]">{title}</span>
-                <span className="text-[11px] text-[#667085]">{subtitle}</span>
+                  <Icon className="h-5 w-5" strokeWidth={reached ? 2.2 : 1.8} aria-hidden="true" />
+                </span>
+                <span className="mt-2 text-sm text-[#101828]">{title}</span>
+                <span className="text-[11px] text-[#667085]">
+                  {subtitle}
+                  <span className="sr-only">{step > id ? " (completed)" : current ? " (current step)" : ""}</span>
+                </span>
               </li>
             );
           })}
         </ol>
       </nav>
 
+      <h3 className="mt-6 text-base font-medium text-[#101828]">{lastStepTitle}</h3>
+
       {error && (
-        <div role="alert" className="mb-4 rounded-xl border border-[#fecdca] bg-[#fef3f2] px-3.5 py-2.5 text-sm text-[#d92d20]">
+        <div role="alert" className="mt-3 rounded-lg border border-[#fecdca] bg-[#fef3f2] px-3.5 py-2.5 text-sm text-[#d92d20]">
           {error}
         </div>
       )}
 
       {step === 1 && (
-        <div className="space-y-4">
-          <h2 className="text-base font-bold text-[#101828]">Salary Income Source</h2>
+        <div className="mt-4 space-y-4">
           <div>
-            <label htmlFor="setup-employer" className="mb-1 block text-sm font-medium text-[#344054]">
-              Employer
-            </label>
+            <label htmlFor="setup-employer" className={LABEL}>Employer</label>
             <input
               id="setup-employer"
               type="text"
               value={employer}
               onChange={(e) => setEmployer(e.target.value)}
-              placeholder="e.g. Talent Nation"
-              className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm"
+              placeholder="Talent Nation"
+              className={FIELD}
             />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="setup-salary" className="mb-1 block text-sm font-medium text-[#344054]">
-                Monthly Salary Amount (₦)
-              </label>
-              <input
-                id="setup-salary"
-                type="text"
-                inputMode="numeric"
-                value={salaryAmount}
-                onChange={(e) => setSalaryAmount(e.target.value)}
-                placeholder="850000"
-                className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm tabular-nums"
-              />
+              <label htmlFor="setup-salary" className={LABEL}>Monthly Salary Amount</label>
+              <div className="relative">
+                <span aria-hidden="true" className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-[#475467]">₦</span>
+                <input
+                  id="setup-salary"
+                  type="text"
+                  inputMode="numeric"
+                  value={salaryAmount}
+                  onChange={(e) => setSalaryAmount(e.target.value)}
+                  placeholder="850,000"
+                  className={`${FIELD} pl-7 tabular-nums`}
+                />
+              </div>
             </div>
             <div>
-              <label htmlFor="setup-payday" className="mb-1 block text-sm font-medium text-[#344054]">
-                Expected Payday Day of Month
-              </label>
-              <select
-                id="setup-payday"
-                value={paydayDay}
-                onChange={(e) => setPaydayDay(Number(e.target.value))}
-                className="h-11 w-full rounded-xl border border-[#d0d5dd] bg-white px-3 text-sm"
-              >
-                {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
-                  <option key={d} value={d}>
-                    {d}th of month
-                  </option>
-                ))}
-              </select>
+              <label htmlFor="setup-payday" className={LABEL}>Expected Payday Day of Month</label>
+              <SelectBox>
+                <select
+                  id="setup-payday"
+                  value={paydayDay}
+                  onChange={(e) => setPaydayDay(Number(e.target.value))}
+                  className={SELECT}
+                >
+                  {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                    <option key={d} value={d}>
+                      {ordinal(d)}
+                    </option>
+                  ))}
+                </select>
+              </SelectBox>
             </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => setStep(2)}
-              className="h-11 rounded-xl border border-[#d0d5dd] text-sm font-semibold text-[#344054] hover:bg-[#f5f5f5]"
-            >
-              Skip
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleSaveSalary}
-              className="h-11 rounded-xl bg-[#33A7F5] text-sm font-semibold text-white hover:bg-[#2986C4] disabled:opacity-60"
-            >
-              {busy ? "Saving..." : "Next"}
-            </button>
           </div>
         </div>
       )}
 
       {step === 2 && (
-        <div className="space-y-4">
-          <h2 className="text-base font-bold text-[#101828]">Create First Wallet</h2>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="setup-wname" className="mb-1 block text-sm font-medium text-[#344054]">
-                Wallet Name *
-              </label>
-              <input
-                id="setup-wname"
-                type="text"
-                value={walletName}
-                onChange={(e) => setWalletName(e.target.value)}
-                placeholder="e.g. Children school fees"
-                className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="setup-wcat" className="mb-1 block text-sm font-medium text-[#344054]">
-                Select Category
-              </label>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <div>
+            <label htmlFor="setup-wname" className={LABEL}>Wallet Name *</label>
+            <input
+              id="setup-wname"
+              type="text"
+              value={walletName}
+              onChange={(e) => setWalletName(e.target.value)}
+              placeholder="e.g Children school fees"
+              className={FIELD}
+            />
+          </div>
+          <div>
+            <label htmlFor="setup-wcat" className={LABEL}>Select Category</label>
+            <SelectBox>
               <select
                 id="setup-wcat"
                 value={walletCat}
                 onChange={(e) => setWalletCat(e.target.value as WalletCategory)}
-                className="h-11 w-full rounded-xl border border-[#d0d5dd] bg-white px-3 text-sm"
+                className={SELECT}
               >
                 {["Savings", "Emergency", "Rent", "Bills", "Education", "Travel", "Vacation", "Investment", "Other"].map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
+                  <option key={c} value={c}>{c}</option>
                 ))}
               </select>
-            </div>
-            <div>
-              <label htmlFor="setup-wtarget" className="mb-1 block text-sm font-medium text-[#344054]">
-                Budget Target Amount (₦)
-              </label>
-              <input
-                id="setup-wtarget"
-                type="text"
-                inputMode="numeric"
-                disabled={noTarget}
-                value={walletTarget}
-                onChange={(e) => setWalletTarget(e.target.value)}
-                placeholder="e.g. 1500000"
-                className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm disabled:bg-[#f5f5f5]"
-              />
-              <label className="mt-2 inline-flex items-center gap-2 text-xs text-[#475467]">
-                <input
-                  type="checkbox"
-                  checked={noTarget}
-                  onChange={(e) => setNoTarget(e.target.checked)}
-                />
-                No Targeted Amount
-              </label>
-            </div>
-            <div>
-              <label htmlFor="setup-wcolor" className="mb-1 block text-sm font-medium text-[#344054]">
-                Accent Color
-              </label>
-              <select
-                id="setup-wcolor"
-                value={accentColor}
-                onChange={(e) => setAccentColor(e.target.value)}
-                className="h-11 w-full rounded-xl border border-[#d0d5dd] bg-white px-3 text-sm"
-              >
-                {["Green", "Orange", "Purple", "Blue"].map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
+            </SelectBox>
           </div>
-          <div className="grid grid-cols-2 gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => setStep(1)}
-              className="h-11 rounded-xl border border-[#d0d5dd] text-sm font-semibold text-[#344054] hover:bg-[#f5f5f5]"
-            >
-              Go Back
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleSaveWallet}
-              className="h-11 rounded-xl bg-[#33A7F5] text-sm font-semibold text-white hover:bg-[#2986C4] disabled:opacity-60"
-            >
-              {busy ? "Saving..." : walletName.trim() ? "Next" : "Skip"}
-            </button>
+          <div>
+            <label htmlFor="setup-wtarget" className={LABEL}>Budget Target Amount (₦)</label>
+            <input
+              id="setup-wtarget"
+              type="text"
+              inputMode="numeric"
+              disabled={noTarget}
+              value={walletTarget}
+              onChange={(e) => setWalletTarget(e.target.value)}
+              placeholder="e.g ₦1,500,000"
+              className={`${FIELD} tabular-nums`}
+            />
+            <label className="mt-2 inline-flex items-center gap-2 text-[13px] text-[#344054]">
+              <input
+                type="checkbox"
+                checked={noTarget}
+                onChange={(e) => setNoTarget(e.target.checked)}
+                className="h-4 w-4 rounded border-[#D0D5DD]"
+              />
+              No Targeted Amount
+            </label>
+          </div>
+          <div>
+            <label htmlFor="setup-wcolor" className={LABEL}>Accent Color</label>
+            <div className="relative">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3.5 top-1/2 h-7 w-7 -translate-y-1/2 rounded-full"
+                style={{ backgroundColor: ACCENT_SWATCH[accentColor] ?? "#98A2B3" }}
+              />
+              <SelectBox>
+                <select
+                  id="setup-wcolor"
+                  value={accentColor}
+                  onChange={(e) => setAccentColor(e.target.value)}
+                  className={`${SELECT} pl-[52px]`}
+                >
+                  {["Green", "Orange", "Purple", "Blue"].map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </SelectBox>
+            </div>
           </div>
         </div>
       )}
 
       {step === 3 && (
-        <div className="space-y-4">
-          <h2 className="text-base font-bold text-[#101828]">Create First Recipient/Beneficiary</h2>
+        <div className="mt-4 space-y-4 rounded-xl border border-[#F2F4F7] p-5">
           <div>
-            <label htmlFor="setup-bname" className="mb-1 block text-sm font-medium text-[#344054]">
-              Bank Name
-            </label>
-            <select
+            <label htmlFor="setup-bname" className={LABEL}>Bank Name *</label>
+            <BankCombobox
               id="setup-bname"
+              banks={banks}
               value={bankCode}
-              onChange={(e) => setBankCode(e.target.value)}
-              className="h-11 w-full rounded-xl border border-[#d0d5dd] bg-white px-3 text-sm"
-            >
-              <option value="">Select bank...</option>
-              {banks.map((b) => (
-                <option key={b.code} value={b.code}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+              onChange={(code) => {
+                setBankCode(code);
+                setResolvedAcctName("");
+              }}
+              inputClassName="h-[60px] rounded-lg border-[#E4E7EC]"
+            />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="setup-bacct" className="mb-1 block text-sm font-medium text-[#344054]">
-                Account Number (10 Digits)
-              </label>
+              <label htmlFor="setup-bacct" className={LABEL}>Account Number (10 Digits)</label>
               <input
                 id="setup-bacct"
                 type="text"
@@ -494,211 +507,225 @@ export function SetupChecklistModal({
                 maxLength={10}
                 value={acctNumber}
                 onChange={(e) => setAcctNumber(e.target.value.replace(/\D/g, ""))}
-                placeholder="e.g. 0123456789"
-                className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm tabular-nums"
+                placeholder="e.g 1234567898"
+                aria-describedby="setup-bacct-status"
+                className={`${FIELD} tabular-nums`}
               />
-              {resolvingBank && <p className="mt-1 text-xs text-[#667085]">Resolving account...</p>}
-              {resolvedAcctName && (
-                <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-[#0f9523]">
-                  <Check className="h-3.5 w-3.5" /> {resolvedAcctName}
-                </p>
-              )}
+              <p id="setup-bacct-status" aria-live="polite" className="mt-1.5 min-h-5 text-[13px]">
+                {resolvingBank ? (
+                  <span className="text-[#667085]">Checking account...</span>
+                ) : resolvedAcctName ? (
+                  <span className="inline-flex items-center gap-1.5 text-[#17B26A]">
+                    {resolvedAcctName} <CheckCircle2 className="h-4 w-4 fill-[#17B26A] text-white" aria-hidden="true" />
+                  </span>
+                ) : null}
+              </p>
             </div>
             <div>
-              <label htmlFor="setup-bcat" className="mb-1 block text-sm font-medium text-[#344054]">
-                Select Category
-              </label>
-              <select
-                id="setup-bcat"
-                value={benCategory}
-                onChange={(e) => setBenCategory(e.target.value as BeneficiaryCategory)}
-                className="h-11 w-full rounded-xl border border-[#d0d5dd] bg-white px-3 text-sm"
-              >
-                {["Family", "Personal", "Rent", "Utilities", "Education", "Bills", "Food & Drinks", "Family Support", "Other"].map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              <label htmlFor="setup-bcat" className={LABEL}>Select Category</label>
+              <SelectBox>
+                <select
+                  id="setup-bcat"
+                  value={benCategory}
+                  onChange={(e) => setBenCategory(e.target.value as BeneficiaryCategory)}
+                  className={SELECT}
+                >
+                  {["Family", "Personal", "Rent", "Utilities", "Education", "Bills", "Food & Drinks", "Family Support", "Other"].map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </SelectBox>
             </div>
           </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="setup-blabel" className="mb-1 block text-sm font-medium text-[#344054]">
-                Recipient Label
-              </label>
-              <input
-                id="setup-blabel"
-                type="text"
-                value={benLabel}
-                onChange={(e) => setBenLabel(e.target.value)}
-                placeholder={resolvedAcctName || "e.g. Landlord"}
-                className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="setup-bnarration" className="mb-1 block text-sm font-medium text-[#344054]">
-                Payment Narration (Optional)
-              </label>
-              <input
-                id="setup-bnarration"
-                type="text"
-                value={benNarration}
-                onChange={(e) => setBenNarration(e.target.value)}
-                placeholder="e.g. payment for rent"
-                className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm"
-              />
-            </div>
+          <div>
+            <label htmlFor="setup-blabel" className={LABEL}>Beneficiary Name</label>
+            <input
+              id="setup-blabel"
+              type="text"
+              value={benLabel}
+              onChange={(e) => setBenLabel(e.target.value)}
+              placeholder={resolvedAcctName || "Filled in after the account is verified"}
+              className={FIELD}
+            />
           </div>
-          <div className="grid grid-cols-2 gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => setStep(2)}
-              className="h-11 rounded-xl border border-[#d0d5dd] text-sm font-semibold text-[#344054] hover:bg-[#f5f5f5]"
-            >
-              Go Back
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleSaveBeneficiary}
-              className="h-11 rounded-xl bg-[#33A7F5] text-sm font-semibold text-white hover:bg-[#2986C4] disabled:opacity-60"
-            >
-              {busy ? "Saving..." : resolvedAcctName ? "Next" : "Skip"}
-            </button>
+          <div>
+            <label htmlFor="setup-bnarration" className={LABEL}>Payment Narration / Reference Note (optional)</label>
+            <input
+              id="setup-bnarration"
+              type="text"
+              value={benNarration}
+              onChange={(e) => setBenNarration(e.target.value)}
+              placeholder="e.g., payment for rent"
+              className={FIELD}
+            />
           </div>
         </div>
       )}
 
       {step === 4 && (
-        <div className="space-y-4">
-          <h2 className="text-base font-bold text-[#101828]">Create First Split Rule</h2>
+        <div className="mt-4 space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="setup-rname" className="mb-1 block text-sm font-medium text-[#344054]">
-                Rule Name *
-              </label>
+              <label htmlFor="setup-rname" className={LABEL}>Rule Name *</label>
               <input
                 id="setup-rname"
                 type="text"
                 value={ruleName}
                 onChange={(e) => setRuleName(e.target.value)}
-                placeholder="e.g. Emergency Reserve"
-                className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm"
+                placeholder="e.g Payment for gbese"
+                className={FIELD}
               />
             </div>
-            <PrioritySelect id="setup-rprio" value={priority} onChange={setPriority} />
+            <div>
+              <label htmlFor="setup-rprio" className={LABEL}>Priority</label>
+              <SelectBox>
+                <select
+                  id="setup-rprio"
+                  value={priority}
+                  onChange={(e) => setPriority(Number(e.target.value))}
+                  aria-describedby="setup-rprio-hint"
+                  className={SELECT}
+                >
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              </SelectBox>
+              <span id="setup-rprio-hint" className="sr-only">1 is the highest priority, 10 the lowest.</span>
+            </div>
           </div>
 
           <fieldset>
-            <legend className="mb-1.5 text-sm font-medium text-[#344054]">Destination Type *</legend>
-            <div className="grid grid-cols-2 gap-3">
+            <legend className={LABEL}>Destination Type *</legend>
+            <div className="grid gap-3 sm:grid-cols-2">
               {[
-                { val: "wallet" as const, label: "Move to Wallet", sub: "Internal savings/budget" },
-                { val: "beneficiary" as const, label: "Send to Beneficiary", sub: "External bank payout" },
-              ].map((opt) => (
-                <label
-                  key={opt.val}
-                  className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 ${
-                    destType === opt.val ? "border-[#33A7F5] bg-[#EBF6FE]/50" : "border-[#e4e4e4]"
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="setup-dest-type"
-                    checked={destType === opt.val}
-                    onChange={() => {
-                      setDestType(opt.val);
-                      setDestId("");
-                    }}
-                    className="mt-0.5"
-                  />
-                  <span>
-                    <span className="block text-sm font-semibold text-[#101828]">{opt.label}</span>
-                    <span className="block text-xs text-[#667085]">{opt.sub}</span>
-                  </span>
-                </label>
-              ))}
+                { val: "wallet" as const, label: "Move to Wallet", sub: "Internal budget, savings account", Icon: Wallet },
+                { val: "beneficiary" as const, label: "Send to Beneficiary", sub: "External bank payout", Icon: Users },
+              ].map((opt) => {
+                const checked = destType === opt.val;
+                return (
+                  <label
+                    key={opt.val}
+                    className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-3 ${
+                      checked ? "border-[#101828]" : "border-[#E4E7EC]"
+                    } has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#33A7F5]`}
+                  >
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#F2F4F7] text-[#101828]">
+                      <opt.Icon className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-medium text-[#101828]">{opt.label}</span>
+                      <span className="block truncate text-xs text-[#667085]">{opt.sub}</span>
+                    </span>
+                    <input
+                      type="radio"
+                      name="setup-dest-type"
+                      checked={checked}
+                      onChange={() => {
+                        setDestType(opt.val);
+                        setDestId("");
+                      }}
+                      className="h-5 w-5 shrink-0 accent-[#101828]"
+                    />
+                  </label>
+                );
+              })}
             </div>
           </fieldset>
 
           <div>
-            <label htmlFor="setup-rdest" className="mb-1 block text-sm font-medium text-[#344054]">
+            <label htmlFor="setup-rdest" className={LABEL}>
               {destType === "wallet" ? "Select Wallet *" : "Select Beneficiary *"}
             </label>
-            <select
-              id="setup-rdest"
-              value={destId}
-              onChange={(e) => setDestId(e.target.value)}
-              className="h-11 w-full rounded-xl border border-[#d0d5dd] bg-white px-3 text-sm"
-            >
-              <option value="">Choose destination...</option>
-              {destType === "wallet"
-                ? allWallets.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name} ({w.category})
-                    </option>
-                  ))
-                : allBens.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name} ({b.bank_name})
-                    </option>
-                  ))}
-            </select>
+            <SelectBox>
+              <select
+                id="setup-rdest"
+                value={destId}
+                onChange={(e) => setDestId(e.target.value)}
+                className={SELECT}
+              >
+                <option value="">{destType === "wallet" ? "Choose a wallet" : "Choose a beneficiary"}</option>
+                {destType === "wallet"
+                  ? allWallets.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name} (current bal: {formatMoney(w.available_balance_minor, w.currency, 2)})
+                      </option>
+                    ))
+                  : allBens.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} ({b.bank_name})
+                      </option>
+                    ))}
+              </select>
+            </SelectBox>
           </div>
 
           <div>
-            <span className="mb-1.5 block text-sm font-medium text-[#344054]">Allocation Method & Value *</span>
-            <div className="mb-2 inline-flex rounded-xl border border-[#e4e4e4] p-1">
-              <button
-                type="button"
-                onClick={() => setAllocMethod("fixed")}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                  allocMethod === "fixed" ? "bg-[#33A7F5] text-white" : "text-[#475467]"
-                }`}
-              >
-                Fix Amount (₦)
-              </button>
-              <button
-                type="button"
-                onClick={() => setAllocMethod("percentage")}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                  allocMethod === "percentage" ? "bg-[#33A7F5] text-white" : "text-[#475467]"
-                }`}
-              >
-                Percentage (%)
-              </button>
+            <span id="setup-alloc-label" className={LABEL}>Allocation Method &amp; Value *</span>
+            <div role="radiogroup" aria-labelledby="setup-alloc-label" className="mb-2 inline-flex rounded-lg bg-[#F9FAFB] p-1">
+              {[
+                { val: "fixed" as const, label: "Fix Amount (₦)" },
+                { val: "percentage" as const, label: "Percentage (%)" },
+              ].map((opt) => (
+                <button
+                  key={opt.val}
+                  type="button"
+                  role="radio"
+                  aria-checked={allocMethod === opt.val}
+                  onClick={() => setAllocMethod(opt.val)}
+                  className={`rounded-md px-3 py-1.5 text-xs ${
+                    allocMethod === opt.val ? "bg-[#EAECF0] font-semibold text-[#101828]" : "text-[#667085]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
             <input
               type="text"
               inputMode="decimal"
-              aria-label="Allocation value"
+              aria-labelledby="setup-alloc-label"
               value={allocAmount}
               onChange={(e) => setAllocAmount(e.target.value)}
-              placeholder={allocMethod === "fixed" ? "e.g. 50000" : "e.g. 20"}
-              className="h-11 w-full rounded-xl border border-[#d0d5dd] px-3.5 text-sm tabular-nums"
+              placeholder={allocMethod === "fixed" ? "e.g ₦30,000" : "e.g 20"}
+              className={`${FIELD} tabular-nums`}
             />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => setStep(3)}
-              className="h-11 rounded-xl border border-[#d0d5dd] text-sm font-semibold text-[#344054] hover:bg-[#f5f5f5]"
-            >
-              Go Back
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleSaveRule}
-              className="h-11 rounded-xl bg-[#33A7F5] text-sm font-semibold text-white hover:bg-[#2986C4] disabled:opacity-60"
-            >
-              {busy ? "Activating..." : "Complete Setup & Launch Dashboard"}
-            </button>
           </div>
         </div>
       )}
+
+      {/* Footer: divider, then the step actions */}
+      <div className="-mx-6 mt-6 border-t border-[#F2F4F7] px-6 pt-6 md:-mx-7 md:px-7">
+        {step === 1 && (
+          <div className="grid grid-cols-2 gap-3">
+            <button type="button" onClick={() => setStep(2)} className={BTN_SECONDARY}>Skip</button>
+            <button type="button" disabled={busy} onClick={handleSaveSalary} className={BTN_PRIMARY}>
+              {busy ? "Saving..." : "Next"}
+            </button>
+          </div>
+        )}
+        {step === 2 && (
+          <div className="grid grid-cols-2 gap-3">
+            <button type="button" onClick={() => setStep(1)} className={BTN_SECONDARY}>Go Back</button>
+            <button type="button" disabled={busy} onClick={handleSaveWallet} className={BTN_PRIMARY}>
+              {busy ? "Saving..." : walletName.trim() ? "Next" : "Skip"}
+            </button>
+          </div>
+        )}
+        {step === 3 && (
+          <div className="grid grid-cols-2 gap-3">
+            <button type="button" onClick={() => setStep(2)} className={BTN_SECONDARY}>Go Back</button>
+            <button type="button" disabled={busy} onClick={handleSaveBeneficiary} className={BTN_PRIMARY}>
+              {busy ? "Saving..." : resolvedAcctName ? "Create Split Rule" : "Skip"}
+            </button>
+          </div>
+        )}
+        {step === 4 && (
+          <button type="button" disabled={busy} onClick={handleSaveRule} className={`${BTN_PRIMARY} w-full`}>
+            {busy ? "Activating..." : "Complete Setup & Launch Dashboard"}
+          </button>
+        )}
+      </div>
     </Modal>
   );
 }

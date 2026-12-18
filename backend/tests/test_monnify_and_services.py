@@ -63,7 +63,7 @@ async def test_monnify_adapter_auth_va_banks_and_transfer() -> None:
                 json={"requestSuccessful": True, "responseBody": [{"code": "058", "name": "GTBank"}]},
             )
         )
-        mock_http.get("https://sandbox.monnify.com/api/v1/disbursements/account/validate").mock(
+        mock_http.get("https://sandbox.monnify.com/api/v2/disbursements/account/validate").mock(
             return_value=httpx.Response(
                 200,
                 json={

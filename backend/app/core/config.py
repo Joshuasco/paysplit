@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     jwt_refresh_token_expire_days: int = 30
     admin_jwt_secret_key: str = Field(default="dev-only-change-before-deploy-paysplit-admin-jwt-key-32bytes", min_length=32)
 
+    # First administrator, created once on server start if no admin with this email exists.
+    # Set both in the environment (never in code). Leave empty to skip.
+    bootstrap_admin_email: str = ""
+    bootstrap_admin_password: str = Field(default="", repr=False)
+    bootstrap_admin_first_name: str = "Super"
+    bootstrap_admin_last_name: str = "Admin"
+
     # Database (Neon Postgres + Neon S3 Object Storage preferred; Supabase Storage optional)
     supabase_url: str = ""
     supabase_anon_key: str = ""

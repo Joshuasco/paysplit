@@ -4,8 +4,9 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { ArrowRight, CheckCircle2, Eye, EyeOff } from "lucide-react";
+import { ArrowRight, CheckCircle2, Eye, EyeOff, X } from "lucide-react";
 import { BrandLogo, BrandMarkIcon } from "@/components/ui/Logo";
+import { OtpInput } from "@/components/ui/OtpInput";
 import { Modal } from "@/components/ui/Modal";
 import { useAuth } from "@/context/auth-context";
 import { apiFetch, ApiError } from "@/lib/api";
@@ -252,7 +253,7 @@ export default function LandingPage() {
   };
 
   return (
-    <div className="relative min-h-screen overflow-hidden bg-black text-white">
+    <div className="relative min-h-screen overflow-clip bg-black text-white lg:min-h-[max(100dvh,min(62.78vw,904px))]">
       {/* Figma landing backdrop: black with a navy glow rising from the bottom-left */}
       <div
         aria-hidden="true"
@@ -264,7 +265,9 @@ export default function LandingPage() {
       />
 
       {/* Top navigation (Figma: logo · About PaySplit / Blog / Contact · Login → · Get Started →) */}
-      <header className="relative z-20 mx-auto flex h-[72px] max-w-[1440px] items-center justify-between px-5 sm:px-8 lg:h-[102px] lg:pl-[54px] lg:pr-[52px]">
+      {/* Fixed on scroll: sticky (root uses overflow-clip, which, unlike overflow-hidden, keeps sticky working) */}
+      <div className="sticky top-0 z-30 bg-black/80 backdrop-blur-md">
+      <header className="relative mx-auto flex h-[72px] max-w-[1440px] items-center justify-between px-5 sm:px-8 lg:h-[102px] lg:pl-[54px] lg:pr-[52px]">
         <BrandLogo href="/" dark />
 
         <nav aria-label="Main" className="hidden items-center gap-[30px] text-[15px] text-white/90 md:flex lg:absolute lg:left-1/2 lg:-translate-x-1/2 lg:gap-[46px]">
@@ -301,9 +304,11 @@ export default function LandingPage() {
           )}
         </div>
       </header>
+      </div>
 
       {/* Laptop artwork (Figma "MacBook #13"): the render on its ledge, darkened as in the frame.
-          Desktop: placed in a 1440x904 reference frame with the Figma offsets, so it scales with width. */}
+          Desktop: placed in a 1440x904 reference frame with the Figma offsets, so it scales with width.
+          The page is at least that frame's height (62.78vw, max 904px) so short windows scroll to the base. */}
       <div className="pointer-events-none absolute inset-x-0 top-0 mx-auto hidden aspect-[1440/904] max-w-[1440px] lg:block">
         <Image
           src="/landing/hero-laptop.webp"
@@ -625,17 +630,18 @@ export default function LandingPage() {
         </form>
       </Modal>
 
-      {/* Email OTP Verification Modal ("Please check your email" - WhatsApp #33) */}
+      {/* Email OTP Verification Modal (Figma auth "mail verification(otp)": six square code boxes) */}
       <Modal
         open={modal === "otp_verify" || modal === "otp_login_verify"}
         onClose={() => setModal(null)}
-        maxWidthClass="max-w-[430px]"
+        maxWidthClass="max-w-[540px]"
+        hideCloseButton
       >
         <div className="text-center">
           <BrandMarkIcon />
-          <h1 className="mt-3 text-xl font-bold text-[#101828]">Please check your email</h1>
-          <p className="mt-1 text-sm text-[#667085]">
-            We&apos;ve sent a 6-digit code to <span className="font-semibold text-[#101828]">{pendingEmail}</span>
+          <h1 className="mt-5 text-2xl font-semibold text-[#101828]">Please check your email</h1>
+          <p className="mt-1 text-sm text-[#475467]">
+            We&apos;ve sent a code to <span className="break-all">{pendingEmail}</span>
           </p>
         </div>
 
@@ -652,48 +658,46 @@ export default function LandingPage() {
 
         <form
           onSubmit={modal === "otp_verify" ? handleVerifySignupOtp : handleVerifyOtpLogin}
-          className="mt-5 space-y-4"
+          className="mt-[42px]"
         >
-          <div>
-            <label htmlFor="otp-code-input" className="mb-1.5 block text-center text-xs font-medium text-[#475467]">
-              6-Digit Verification Code
-            </label>
-            <input
-              id="otp-code-input"
-              name="otp"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              pattern="\d{6}"
-              required
-              value={otpCode}
-              onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-              placeholder="184269"
-              className="h-14 w-full rounded-xl border border-[#d0d5dd] text-center text-2xl font-bold tracking-[0.55em] text-[#101828] tabular-nums"
-              autoFocus
-            />
-          </div>
+          <OtpInput
+            value={otpCode}
+            onChange={setOtpCode}
+            label="6-digit verification code"
+            autoFocus
+            disabled={busy}
+          />
 
-          <p className="text-center text-xs text-[#667085]">
+          <p className="mt-3.5 text-center text-sm text-[#475467]">
             Didn&apos;t get a code?{" "}
             <button
               type="button"
               onClick={() => void handleResendOtp(modal === "otp_verify" ? "email_verify" : "otp_login")}
-              className="font-semibold text-[#2986C4] hover:underline"
+              className="underline underline-offset-2 hover:text-[#101828]"
             >
               Click to resend
             </button>
+            .
           </p>
 
           <button
             type="submit"
-            disabled={busy || otpCode.length !== 6}
-            className="h-11 w-full rounded-xl bg-[#33A7F5] text-sm font-semibold text-white hover:bg-[#2986C4] disabled:opacity-60"
+            disabled={busy || !/^\d{6}$/.test(otpCode)}
+            className="mt-4 h-[58px] w-full rounded-[10px] bg-[#33A7F5] text-base font-medium text-white hover:bg-[#2986C4] disabled:opacity-60"
           >
             {busy ? "Verifying..." : "Verify email"}
           </button>
         </form>
+
+        {/* Last in DOM order so the dialog's initial focus lands on the first code box. */}
+        <button
+          type="button"
+          onClick={() => setModal(null)}
+          aria-label="Close dialog"
+          className="absolute right-4 top-4 inline-flex h-10 w-10 items-center justify-center rounded-lg text-[#667085] transition hover:bg-[#f5f5f5] hover:text-[#101828] md:right-5 md:top-5"
+        >
+          <X className="h-5 w-5" aria-hidden="true" />
+        </button>
       </Modal>
 
       {/* Welcome Modal ("Welcome to PaySplit, {FirstName}" - WhatsApp #32) */}

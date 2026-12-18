@@ -144,6 +144,8 @@ async def test_open_admin_request_is_confirmed_by_the_simulator_webhook(env) -> 
         execution = await s.get(SplitExecution, req.split_execution_id)
         assert execution.trigger_type.value == "admin_test"
         assert execution.initiated_by_admin_id == admin.id
+        # Must fit split_executions.pay_cycle_key VARCHAR(32); SQLite would not enforce it.
+        assert len(execution.pay_cycle_key) <= SplitExecution.__table__.c.pay_cycle_key.type.length
         tx = (await s.execute(select(LedgerTransaction).where(LedgerTransaction.reference == req.provider_payment_reference))).scalar_one()
         assert tx.metadata_json["admin_test"] is True  # D10: never shown as a live salary
         assert tx.category_label == "Salary (Test pay-in)"
