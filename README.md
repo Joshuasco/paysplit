@@ -13,11 +13,8 @@ PaySplit gives each verified user a dedicated virtual salary account. When a sal
 - [Prerequisites](#prerequisites)
 - [Getting started](#getting-started)
 - [Environment variables](#environment-variables)
-- [Testing](#testing)
-- [Sandbox testing guide](#sandbox-testing-guide)
-- [Webhooks](#webhooks)
-- [Background jobs](#background-jobs)
-- [Deployment](#deployment)
+- [Testing](#t
+https://github.com/user-attachments/assets/387c51e5-15b8-4be9-90c4-b4a179cdd0a8
 - [Security notes](#security-notes)
 - [Troubleshooting](#troubleshooting)
 
