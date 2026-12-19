@@ -9,6 +9,7 @@ PaySplit gives each verified user a dedicated virtual salary account. When a sal
 - [Video walkthrough](#video-walkthrough)
 - [Features](#features)
 - [Tech stack](#tech-stack)
+- [Tool choices](#tool-choices)
 - [Folder structure](#folder-structure)
 - [Prerequisites](#prerequisites)
 - [Getting started](#getting-started)
@@ -79,6 +80,30 @@ Video file: [`demo/paysplit-walkthrough-voiceover.mp4`](demo/paysplit-walkthroug
 | Testing | pytest and pytest-asyncio (backend); Node test runner and Playwright (frontend) |
 
 Providers sit behind interfaces (`PaymentProvider`, `VerificationProvider` in `backend/app/integrations/base.py`), so each one can be swapped through configuration.
+
+## Tool choices
+
+Why each tool, sandbox and platform was picked. Where the role brief or scope named a different option, the table says what was used instead and why.
+
+**Languages**
+- **Python 3.12** for the backend and **TypeScript** for the frontend. Both are typed end to end: Pydantic models check every API request and response, and TypeScript types the frontend's API client.
+
+| Area | Choice | Why |
+| :--- | :--- | :--- |
+| Backend framework | FastAPI, Pydantic v2, SQLAlchemy 2.0 (async), Alembic | Typed request and response schemas that map to the PRD requirements (FR-01 to FR-33). Async database access. OpenAPI docs are generated automatically at `/docs`. Alembic keeps schema changes in versioned migrations. |
+| Background jobs | APScheduler, inside the API process | Runs the reminders, transfer reconciliation, collections sweep and monthly summaries without a separate worker service. Each job takes a Postgres advisory lock first, so it never runs twice, even with more than one instance. |
+| Rate limiting and logs | SlowAPI, structlog | SlowAPI adds per-route limits to auth, KYC and money endpoints. structlog writes structured logs. |
+| Documents | ReportLab | Builds the PDF statements and receipts on the server. |
+| Database | Neon PostgreSQL (`asyncpg`) | Serverless Postgres with connection pooling. Postgres also gives the row locks used on money movements and the advisory locks used by the scheduler. The tests use in-memory SQLite, so they need no database. |
+| Object storage | Neon S3-compatible storage (AWS SigV4), with Supabase and local fallbacks | Stores KYC selfies and ID images next to the Neon database, with no extra provider. |
+| Payment sandbox | **Monnify sandbox** | Covers every payment feature PaySplit needs in one provider: reserved virtual accounts for salary collection, the Nigerian bank list and account name lookup, single disbursements, and HMAC-SHA512 signed webhooks. Its bank simulator lets an admin send test salary money into a user's reserved account, so test pay-ins go through the real provider event flow (FR-32). The brief names HePaid but allows any payment sandbox. The HePaid adapter is kept and tested, and `PAYMENT_PROVIDER` switches between them. |
+| KYC sandbox | **Dojah** (Nigeria) and **Didit** (international) | Dojah handles Nigerian BVN and NIN checks and selfie liveness, as the brief asks Nigerian candidates to integrate Nigerian KYC. Didit covers international ID and liveness. Both sit behind the `VerificationProvider` interface, and a region router picks one. Only masked identifiers are stored. |
+| Email | **Resend** (`noreply@paysplit.name.ng`) | Sends from a verified domain for OTP codes, password resets and split summaries. Resend is one of the email options in the scope. The brief names ZeptoMail, which is kept as an SMTP fallback (`EMAIL_PROVIDER=smtp`). |
+| Frontend framework | Next.js 15 (App Router), React 19 | File-based routes for the customer app and the separate admin portal. Fonts load through `next/font`, with no extra dependency. |
+| Styling | Tailwind CSS **v3** | Design tokens from the Figma file (colours, radii, fonts) live in `tailwind.config.ts`. Version 3 was chosen over v4 because v4's native binary crashes in this development environment. |
+| Data and forms | TanStack Query, React Hook Form, Zod, Lucide icons | TanStack Query caches server data and refreshes it after changes. React Hook Form and Zod validate forms in the browser before anything is sent. |
+| Testing | pytest and pytest-asyncio; Node test runner and Playwright | Backend tests run against in-memory SQLite with provider HTTP calls mocked. Playwright runs the browser tests for the frontend. |
+| Hosting | **Render** (backend), **Vercel** (frontend), Neon (database) | All three have free tiers. Render runs the Python API as a web service; Vercel is made by the Next.js team and deploys it with no extra setup. |
 
 ## Folder structure
 
