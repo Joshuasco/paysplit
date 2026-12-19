@@ -1,0 +1,26 @@
+PaySplit walkthrough voice-over (en-NG-AbeoNeural, Nigerian English, male)
+
+[0:00] Welcome to PaySplit. PaySplit automatically divides your salary into savings wallets, and payments to the people you support, every payday.
+[0:09] Clicking Get Started opens the registration form. The user enters their name, email, and a password of at least eight characters, confirms the password, then clicks Confirm.
+[0:21] PaySplit now emails a six-digit verification code. The user types the code and clicks Verify email. This proves the email belongs to them.
+[0:33] Email verified. Next come identity verification and the setup checklist. We click Continue to K Y C.
+[0:41] Step one, Profile Basics. The user picks a country and enters a mobile number, validated for that country.
+[0:50] Step two, Identity. The user enters their Nigerian N I N and clicks Verify. Dojah confirms it.
+[0:59] Step three, Biometric Liveness. Open Camera, take a selfie, and submit, proving a real person is present.
+[1:09] Identity approved! PaySplit automatically opens a dedicated salary account through Monnify. The setup checklist then starts with Income: employer, monthly salary, and payday.
+[1:21] Step two creates the first wallet, an internal savings pocket. We name it Rent and Housing, set a budget target and a colour, then click Next.
+[1:33] Step three adds a beneficiary, an external bank account. Pick the bank from the searchable list, and type the ten-digit account number. PaySplit looks it up automatically and fills in the verified account name, so money never goes to the wrong person.
+[1:51] Finally, the first split rule: every payday, move a fixed amount into the Rent wallet. Choose the destination, method, and value, then complete setup.
+[2:03] Setup is complete. From the top menu, we open Destination. The Wallets tab shows each wallet's balance, target, and progress, plus all wallet activity.
+[2:15] Clicking Create Wallet opens a short form. We add an Emergency Fund, with a target amount and colour, and click Save. The new wallet appears immediately.
+[2:29] The Beneficiary tab lists saved recipients, with account numbers masked.
+[2:34] On Split Rules, we see the salary baseline, total allocated, and what remains. With Add New Rule, we send ten percent to our beneficiary, at priority two. Rules run in priority order.
+[2:50] The rule is active. Twenty-eight percent of salary is now planned.
+[2:57] Now, the admin side. An administrator signs in to the separate admin portal. Admin accounts cannot be created by sign-up; the first one is created securely from server settings.
+[3:12] The Overview summarises users, verifications, and salary paid. Manage Users lists every customer.
+[3:20] To test the full flow, the admin clicks Pay Salary for our customer, enters the amount and the employer narration, and clicks Continue.
+[3:33] The admin pays this amount into the customer's reserved account, using Monnify's sandbox simulator. A signed webhook confirms the payment, and the salary split runs instantly.
+[3:47] Back as the customer. The dashboard now shows the salary balance, the amount allocated, wallet totals, and the next split date. The chart and notifications explain where every naira went.
+[4:00] The Transactions page lists every credit and allocation, with C S V and P D F export.
+[4:06] Split Rules records each payday's execution: what went to wallets, to beneficiaries, and what remained.
+[4:15] Finally, Profile and Settings: personal details, salary source, notification preferences, and password. That is PaySplit. Salary in, split automatically, every payday. Thank you.

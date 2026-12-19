@@ -36,7 +36,10 @@ WhatsApp*
 # (an unanchored "paysplit*" would also hide frontend/public/brand/paysplit-logo.png).
 /paysplit ui_ux/
 /links for*
-/demo/
+# Demo recordings: only the narrated walkthrough and its script are tracked.
+/demo/*
+!/demo/paysplit-walkthrough-voiceover.mp4
+!/demo/voiceover-script.txt
 /EXECUTION_PLAN.md
 /PROGRESS.md
 

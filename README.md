@@ -6,6 +6,7 @@ PaySplit gives each verified user a dedicated virtual salary account. When a sal
 
 ## Contents
 
+- [Video walkthrough](#video-walkthrough)
 - [Features](#features)
 - [Tech stack](#tech-stack)
 - [Folder structure](#folder-structure)
@@ -19,6 +20,28 @@ PaySplit gives each verified user a dedicated virtual salary account. When a sal
 - [Deployment](#deployment)
 - [Security notes](#security-notes)
 - [Troubleshooting](#troubleshooting)
+
+---
+
+## Video walkthrough
+
+Click the image to watch a 4½-minute narrated walkthrough of PaySplit, from registration to an automatic salary split.
+
+[![Watch: How PaySplit works (4:34, with voice-over)](docs/walkthrough-thumbnail.jpg)](demo/paysplit-walkthrough-voiceover.mp4)
+
+**What it shows**
+
+| Time | Scene |
+|------|-------|
+| 0:00 | Landing page and registration, then email code verification |
+| 0:33 | KYC: profile basics, identity check (BVN/NIN with Dojah), selfie liveness |
+| 1:09 | Identity approved and dedicated salary account created; setup checklist (income, first wallet, beneficiary with automatic account-name lookup, first split rule) |
+| 2:03 | Destinations: wallets and beneficiaries, creating a wallet |
+| 2:33 | Split rules: adding a percentage rule for a beneficiary |
+| 2:57 | Admin portal: sign-in, overview, users, test salary pay-in through the Monnify sandbox simulator |
+| 3:45 | Back as the customer: dashboard after the split, transactions, split history, profile |
+
+Video file: [`demo/paysplit-walkthrough-voiceover.mp4`](demo/paysplit-walkthrough-voiceover.mp4). Narration script: [`demo/voiceover-script.txt`](demo/voiceover-script.txt). The video was recorded against the sandbox, so all data in it is test data.
 
 ---
 
