@@ -25,9 +25,9 @@ PaySplit gives each verified user a dedicated virtual salary account. When a sal
 
 ## Video walkthrough
 
-Click the image to watch a 4½-minute narrated walkthrough of PaySplit, from registration to an automatic salary split.
+Press play to watch a 4½-minute narrated walkthrough of PaySplit, from registration to an automatic salary split.
 
-[![Watch: How PaySplit works (4:34, with voice-over)](docs/walkthrough-thumbnail.jpg)](demo/paysplit-walkthrough-voiceover.mp4)
+https://github.com/user-attachments/assets/387c51e5-15b8-4be9-90c4-b4a179cdd0a8
 
 **What it shows**
 
